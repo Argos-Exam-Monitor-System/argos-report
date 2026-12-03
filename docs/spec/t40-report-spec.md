@@ -7,11 +7,11 @@
 
 Executar o build, os testes e as verificações de qualidade do `argos-report` no GitHub Actions. Exigir o resultado do CI para integrar PRs em `main` e `develop`.
 
-A issue depende da T03-report. Na consulta ao GitHub, o [PR #6](https://github.com/Argos-Exam-Monitor-System/argos-report/pull/6) estava aberto de `chore/inicializar-argos-report` para `develop`. O Maven Wrapper e o POM com Spotless e Checkstyle já estão na branch da T03. O `pom.xml` ainda não está disponível em `develop`.
+A issue depende da T03-report. Na consulta ao GitHub, o [PR #6](https://github.com/Argos-Exam-Monitor-System/argos-report/pull/6) estava aberto de `chore/inicializar-argos-report` para `develop`. O Maven Wrapper e o POM com Spotless e Checkstyle já estão na branch da T03. O `../../pom.xml` ainda não está disponível em `develop`.
 
 ## Escopo proposto
 
-- Criar `.github/workflows/ci.yml` com runner Linux, JDK 21 e um job de nome estável para rodar `./mvnw -B clean verify`. Usar o [CI do backend](https://github.com/Argos-Exam-Monitor-System/argos-backend/blob/develop/.github/workflows/ci.yml) como referência. Rodar nos PRs que tenham `main` ou `develop` como base. A proposta também roda em pushes nessas duas branches para verificar o estado integrado. O check obrigatório deve cobrir PRs de documentação também.
+- Criar `../../.github/workflows/ci.yml` com runner Linux, JDK 21 e um job de nome estável para rodar `./mvnw -B clean verify`. Usar o [CI do backend](https://github.com/Argos-Exam-Monitor-System/argos-backend/blob/develop/.github/workflows/ci.yml) como referência. Rodar nos PRs que tenham `main` ou `develop` como base. A proposta também roda em pushes nessas duas branches para verificar o estado integrado. O check obrigatório deve cobrir PRs de documentação também.
 - Reaproveitar Spotless e Checkstyle já ligados ao ciclo Maven no [POM da T03](https://github.com/Argos-Exam-Monitor-System/argos-report/blob/chore/inicializar-argos-report/pom.xml). Configurar JaCoCo com `prepare-agent` antes dos testes e `report` em `verify`. Selecionar uma versão estável compatível com Java 21 e registrar a decisão. O limite de cobertura, o PIT e as funcionalidades do serviço ficam fora deste escopo.
 - Preservar a revisão obrigatória e as demais regras em `main` e `develop`. Acrescentar nessas regras o check real produzido pelo job do GitHub Actions depois de validar sua execução no repositório. [Regras de proteção](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#require-status-checks-to-pass-before-merging)
 
@@ -51,7 +51,7 @@ O responsável aprovou o plano e confirmou a ordem de integração: PR #6
 - Spotless e Checkstyle permanecem em `validate`; sem duplicar passos no CI.
 - Sem limite de cobertura, PIT, fontes de aplicação ou testes permanentes
   adicionados para simular cobertura. A prova usa uma cópia descartável.
-- Alterações: workflow, POM, README e esta spec. Preservar `AGENTS.md`
+- Alterações: workflow, POM, README e esta spec. Preservar `../../AGENTS.md`
   não rastreado e a spec histórica da T03.
 
 ## Evidências locais — 2026-12-03
