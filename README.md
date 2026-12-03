@@ -41,6 +41,23 @@ Enforcer exige Java 21 e Maven 3.9.x. Spotless usa Google Java Format
 e remove imports não utilizados; Checkstyle também verifica fontes de teste.
 A fundação ainda não contém fontes Java ou testes de aplicação.
 
+## Integração contínua e cobertura
+
+O workflow `CI` executa o job `verify` em PRs para `develop` e `main`,
+inclusive de documentação, e em pushes nessas branches. Usa Temurin 21
+e `./mvnw -B clean verify`, incluindo as verificações de estilo existentes.
+
+JaCoCo 0.8.16 prepara o agente em `initialize` e gera os relatórios em
+`verify`: `target/site/jacoco/index.html` e `target/site/jacoco/jacoco.xml`.
+Os dados de execução ficam em `target/jacoco.exec`. Sem fontes e testes,
+o build pode passar sem gerar cobertura; isso não comprova execução de testes.
+Não há limite mínimo de cobertura nesta etapa.
+
+A T03 (PR #6) deve ser integrada antes da T40. Após validar o check real
+no Actions e integrar o workflow, acrescentá-lo às proteções de `develop`
+e `main`, preservando as demais regras. Para `main`, confirmar primeiro
+uma execução no PR de promoção contendo a base Maven e o workflow.
+
 ## Contribuição
 
 Siga o Git Flow da equipe, com branches no formato `tipo/descricao-curta`
@@ -58,4 +75,5 @@ Preserve os finais de linha LF desse script.
 
 A T03-report (#2) estabelece a fundação Maven do repositório.
 Código de aplicação e integrações pertencem às próximas issues.
-O workflow, JaCoCo e o check obrigatório de CI pertencem à T40-report (#3).
+O workflow e o JaCoCo são implementados na T40-report (#3); a conclusão
+depende também da validação no Actions e do check obrigatório nas proteções.
