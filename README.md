@@ -5,6 +5,15 @@ Microsserviço de geração assíncrona de relatórios PDF do ARGOS.
 Este bootstrap configura a base Maven e as verificações de qualidade.
 A geração de PDFs e as integrações serão implementadas nas próximas tarefas.
 
+A fonte de verdade dos contratos e das decisões do projeto está em
+[argos-infra/docs/project](https://github.com/Argos-Exam-Monitor-System/argos-infra/tree/develop/docs/project)
+e vale sobre qualquer documento deste repositório, issue ou cópia no Drive
+(`0312-Q15`); ela substitui o Planejamento do argos-report do Drive. Antes de
+implementar, leia o
+[registro de decisões](https://github.com/Argos-Exam-Monitor-System/argos-infra/blob/develop/docs/project/decisoes.md),
+os [contratos comuns](https://github.com/Argos-Exam-Monitor-System/argos-infra/blob/develop/docs/project/contratos/README.md)
+e o [glossário](https://github.com/Argos-Exam-Monitor-System/argos-infra/blob/develop/docs/project/glossario.md).
+
 ## Requisitos
 
 - JDK 21 (validado com 21.0.12).
