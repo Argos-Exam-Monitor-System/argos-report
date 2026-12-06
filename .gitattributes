@@ -1,0 +1,2 @@
+mvnw text eol=lf
+src/test/resources/minio/provision.sh text eol=lf

@@ -1,0 +1,192 @@
+{
+  "rabbit_version": "3.13.7",
+  "users": [],
+  "vhosts": [],
+  "permissions": [],
+  "topic_permissions": [],
+  "parameters": [],
+  "global_parameters": [],
+  "policies": [],
+  "queues": [
+    {
+      "name": "api.eventos.processar",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "argos.dlx",
+        "x-dead-letter-routing-key": "api.eventos.processar.dlq",
+        "x-queue-type": "quorum",
+        "x-delivery-limit": 2
+      }
+    },
+    {
+      "name": "api.evidencias.recebidas",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "argos.dlx",
+        "x-dead-letter-routing-key": "api.evidencias.recebidas.dlq",
+        "x-queue-type": "quorum",
+        "x-delivery-limit": 2
+      }
+    },
+    {
+      "name": "api.relatorios.gerar",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "argos.dlx",
+        "x-dead-letter-routing-key": "api.relatorios.gerar.dlq",
+        "x-queue-type": "quorum",
+        "x-delivery-limit": 2
+      }
+    },
+    {
+      "name": "api.relatorios.concluidos",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "argos.dlx",
+        "x-dead-letter-routing-key": "api.relatorios.concluidos.dlq",
+        "x-queue-type": "quorum",
+        "x-delivery-limit": 2
+      }
+    },
+    {
+      "name": "api.eventos.processar.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "api.evidencias.recebidas.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "api.relatorios.gerar.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "api.relatorios.concluidos.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    }
+  ],
+  "exchanges": [
+    {
+      "name": "argos.api",
+      "vhost": "/",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "argos.evidencias",
+      "vhost": "/",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "argos.relatorios",
+      "vhost": "/",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "argos.dlx",
+      "vhost": "/",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "internal": true,
+      "arguments": {}
+    }
+  ],
+  "bindings": [
+    {
+      "source": "argos.api",
+      "vhost": "/",
+      "destination": "api.eventos.processar",
+      "destination_type": "queue",
+      "routing_key": "api.eventos.processar",
+      "arguments": {}
+    },
+    {
+      "source": "argos.api",
+      "vhost": "/",
+      "destination": "api.relatorios.gerar",
+      "destination_type": "queue",
+      "routing_key": "api.relatorios.gerar",
+      "arguments": {}
+    },
+    {
+      "source": "argos.evidencias",
+      "vhost": "/",
+      "destination": "api.evidencias.recebidas",
+      "destination_type": "queue",
+      "routing_key": "api.evidencias.recebidas",
+      "arguments": {}
+    },
+    {
+      "source": "argos.relatorios",
+      "vhost": "/",
+      "destination": "api.relatorios.concluidos",
+      "destination_type": "queue",
+      "routing_key": "api.relatorios.concluidos",
+      "arguments": {}
+    },
+    {
+      "source": "argos.dlx",
+      "vhost": "/",
+      "destination": "api.eventos.processar.dlq",
+      "destination_type": "queue",
+      "routing_key": "api.eventos.processar.dlq",
+      "arguments": {}
+    },
+    {
+      "source": "argos.dlx",
+      "vhost": "/",
+      "destination": "api.evidencias.recebidas.dlq",
+      "destination_type": "queue",
+      "routing_key": "api.evidencias.recebidas.dlq",
+      "arguments": {}
+    },
+    {
+      "source": "argos.dlx",
+      "vhost": "/",
+      "destination": "api.relatorios.gerar.dlq",
+      "destination_type": "queue",
+      "routing_key": "api.relatorios.gerar.dlq",
+      "arguments": {}
+    },
+    {
+      "source": "argos.dlx",
+      "vhost": "/",
+      "destination": "api.relatorios.concluidos.dlq",
+      "destination_type": "queue",
+      "routing_key": "api.relatorios.concluidos.dlq",
+      "arguments": {}
+    }
+  ]
+}
