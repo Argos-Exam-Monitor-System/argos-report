@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<jasperReport name="general-report" language="java" pageWidth="595" pageHeight="842" columnWidth="515" leftMargin="40" rightMargin="40" topMargin="30" bottomMargin="25">
+  <template><![CDATA[$P{STYLES}]]></template>
+  <parameter name="STYLES" class="net.sf.jasperreports.engine.JRTemplate"/>
+  <parameter name="SESSION_TITLE" class="java.lang.String"/>
+  <parameter name="SESSION_DETAILS" class="java.lang.String"/>
+  <parameter name="SUMMARY" class="java.lang.String"/>
+  <parameter name="AUDIT_REF" class="java.lang.String"/>
+  <parameter name="LOGO" class="java.awt.Image"/>
+  <field name="section" class="java.lang.String"/>
+  <field name="kind" class="java.lang.String"/>
+  <field name="group" class="java.lang.String"/>
+  <field name="participant" class="java.lang.String"/>
+  <field name="text" class="java.lang.String"/>
+  <field name="name" class="java.lang.String"/>
+  <field name="registration" class="java.lang.String"/>
+  <field name="joined" class="java.lang.String"/>
+  <field name="left" class="java.lang.String"/>
+  <field name="count" class="java.lang.String"/>
+  <field name="evidence" class="java.lang.String"/>
+  <field name="audit" class="java.lang.String"/>
+  <field name="technical" class="java.lang.String"/>
+  <field name="image" class="net.sf.jasperreports.renderers.Renderable"/>
+  <group name="Section" reprintHeaderOnEachPage="true" minDetailsToStartFromTop="1" minHeightToStartNewPage="300">
+    <expression><![CDATA[$F{section}]]></expression>
+    <groupHeader>
+    <band height="46" splitType="Prevent">
+      <printWhenExpression><![CDATA["participants".equals($F{section})]]></printWhenExpression>
+      <element kind="staticText" x="0" y="0" width="515" height="22" style="section" ><text>Participantes</text></element>
+      <element kind="staticText" x="0" y="24" width="515" height="21" style="tableHeader" mode="Opaque" backcolor="#F2E6C9"><text></text></element>
+      <element kind="staticText" x="8" y="27" width="172" height="16" style="tableHeader" ><text>Participante</text></element>
+      <element kind="staticText" x="181" y="27" width="84" height="16" style="tableHeader" ><text>Matrícula</text></element>
+      <element kind="staticText" x="267" y="27" width="103" height="16" style="tableHeader" ><text>Entrada (UTC)</text></element>
+      <element kind="staticText" x="370" y="27" width="103" height="16" style="tableHeader" ><text>Saída (UTC)</text></element>
+      <element kind="staticText" x="473" y="27" width="42" height="16" style="tableHeader" hTextAlign="Center"><text>Alertas</text></element>
+    </band>
+    <band height="28" splitType="Prevent">
+      <printWhenExpression><![CDATA["alerts".equals($F{section})]]></printWhenExpression>
+      <element kind="textField" x="0" y="2" width="515" height="23" style="section" blankWhenNull="true" mode="Opaque" backcolor="#F2E6C9"><box leftPadding="7" rightPadding="7"/><expression><![CDATA["Alertas e evidências"]]></expression></element>
+    </band>
+    </groupHeader>
+  </group>
+  <group name="Participation" reprintHeaderOnEachPage="true" minDetailsToStartFromTop="1">
+    <expression><![CDATA[$F{group} == null ? $F{registration} : $F{group}]]></expression>
+    <groupHeader>
+    <band height="24" splitType="Prevent">
+      <printWhenExpression><![CDATA[$F{group} != null]]></printWhenExpression>
+      <element kind="textField" x="0" y="4" width="515" height="17" style="heading" blankWhenNull="true" textAdjust="StretchHeight"><expression><![CDATA[$F{participant}]]></expression></element>
+      <element kind="line" x="0" y="22" width="515" height="1" positionType="FixRelativeToBottom"><pen lineColor="#E6D2A3" lineWidth="0.6"/></element>
+    </band>
+    </groupHeader>
+  </group>
+  <title height="190" splitType="Stretch">
+      <element kind="image" key="brand-logo" x="0" y="0" width="151" height="37" scaleImage="RetainShape" hImageAlign="Left"><expression><![CDATA[$P{LOGO}]]></expression></element>
+      <element kind="line" x="0" y="42" width="515" height="1" ><pen lineColor="#C2581C" lineWidth="0.6"/></element>
+      <element kind="staticText" x="0" y="50" width="515" height="33" style="title" ><text>Relatório geral da sessão</text></element>
+      <element kind="textField" x="0" y="86" width="515" height="21" style="heading" blankWhenNull="true" textAdjust="StretchHeight"><expression><![CDATA[$P{SESSION_TITLE}]]></expression></element>
+      <element kind="textField" x="0" y="109" width="515" height="37" style="caption" blankWhenNull="true" positionType="Float" textAdjust="StretchHeight"><expression><![CDATA[$P{SESSION_DETAILS}]]></expression></element>
+      <element kind="textField" x="0" y="151" width="515" height="20" style="tableHeader" blankWhenNull="true" mode="Opaque" backcolor="#F2E6C9" positionType="Float" textAdjust="StretchHeight"><box leftPadding="7" rightPadding="7"/><expression><![CDATA[$P{SUMMARY}]]></expression></element>
+      <element kind="textField" x="0" y="174" width="515" height="12" style="audit" positionType="Float" textAdjust="StretchHeight"><expression><![CDATA[$P{AUDIT_REF}]]></expression></element>
+  </title>
+  <pageHeader height="27">
+      <printWhenExpression><![CDATA[$V{PAGE_NUMBER} > 1]]></printWhenExpression>
+      <element kind="textField" x="0" y="0" width="515" height="20" style="caption" blankWhenNull="true" textAdjust="StretchHeight"><expression><![CDATA["ARGOS · Relatório geral  |  " + $P{SESSION_TITLE}]]></expression></element>
+      <element kind="line" x="0" y="23" width="515" height="1" positionType="FixRelativeToBottom"><pen lineColor="#E6D2A3" lineWidth="0.6"/></element>
+  </pageHeader>
+  <detail>
+    <band height="19" splitType="Prevent">
+      <printWhenExpression><![CDATA["participant".equals($F{kind})]]></printWhenExpression>
+      <element kind="textField" x="8" y="2" width="172" height="15" style="table" blankWhenNull="true" textAdjust="StretchHeight"><expression><![CDATA[$F{name}]]></expression></element>
+      <element kind="textField" x="181" y="2" width="84" height="15" style="table" blankWhenNull="true" ><expression><![CDATA[$F{registration}]]></expression></element>
+      <element kind="textField" x="267" y="2" width="103" height="15" style="table" blankWhenNull="true" ><expression><![CDATA[$F{joined}]]></expression></element>
+      <element kind="textField" x="370" y="2" width="103" height="15" style="table" blankWhenNull="true" ><expression><![CDATA[$F{left}]]></expression></element>
+      <element kind="textField" x="473" y="2" width="42" height="15" style="table" blankWhenNull="true" hTextAlign="Center"><expression><![CDATA[$F{count}]]></expression></element>
+      <element kind="line" x="0" y="17" width="515" height="1" positionType="FixRelativeToBottom"><pen lineColor="#E6D2A3" lineWidth="0.6"/></element>
+    </band>
+    <band height="24" splitType="Prevent">
+      <printWhenExpression><![CDATA["empty".equals($F{kind})]]></printWhenExpression>
+      <element kind="textField" x="0" y="3" width="515" height="17" style="caption" blankWhenNull="true" textAdjust="StretchHeight"><expression><![CDATA[$F{text}]]></expression></element>
+    </band>
+    <band height="76" splitType="Prevent">
+      <printWhenExpression><![CDATA["alert".equals($F{kind})]]></printWhenExpression>
+      <element kind="line" x="0" y="5" width="0" height="18" forecolor="#C2581C"><printWhenExpression><![CDATA["alert".equals($F{kind})]]></printWhenExpression><pen lineWidth="2.0" lineColor="#C2581C"/></element>
+      <element kind="textField" x="10" y="5" width="500" height="16" style="heading" blankWhenNull="true" textAdjust="StretchHeight"><expression><![CDATA[$F{name}]]></expression></element>
+      <element kind="textField" x="10" y="22" width="500" height="13" style="base" blankWhenNull="true" positionType="Float" textAdjust="StretchHeight" removeLineWhenBlank="true"><expression><![CDATA[$F{text}]]></expression></element>
+      <element kind="textField" x="10" y="36" width="500" height="19" style="audit" blankWhenNull="true" positionType="Float" textAdjust="StretchHeight" removeLineWhenBlank="true"><expression><![CDATA[$F{audit}]]></expression></element>
+      <element kind="textField" x="10" y="56" width="500" height="12" style="caption" blankWhenNull="true" positionType="Float" textAdjust="StretchHeight" removeLineWhenBlank="true"><expression><![CDATA[$F{evidence}]]></expression></element>
+      <element kind="image" x="10" y="69" width="448" height="1" scaleImage="RealSize" hImageAlign="Left" positionType="Float" removeLineWhenBlank="true"><printWhenExpression><![CDATA[$F{image} != null]]></printWhenExpression><expression><![CDATA[$F{image}]]></expression></element>
+      <element kind="line" x="0" y="74" width="515" height="1" positionType="FixRelativeToBottom"><pen lineColor="#E6D2A3" lineWidth="0.6"/></element>
+    </band>
+  </detail>
+  <pageFooter height="22">
+      <element kind="line" x="0" y="1" width="515" height="1" ><pen lineColor="#E6D2A3" lineWidth="0.6"/></element>
+      <element kind="staticText" x="0" y="5" width="410" height="14" style="footer" ><text>ARGOS · Relatório geral · Horários em UTC</text></element>
+      <element kind="textField" x="425" y="5" width="90" height="14" style="footer" blankWhenNull="true" hTextAlign="Right"><expression><![CDATA["Página " + $V{PAGE_NUMBER}]]></expression></element>
+  </pageFooter>
+</jasperReport>
