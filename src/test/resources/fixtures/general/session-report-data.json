@@ -1,0 +1,102 @@
+{
+  "session": {
+    "id": "10000000-0000-4000-8000-000000000001",
+    "title": "Avaliação sintética de Programação",
+    "class_group": "INF3A",
+    "teacher": {
+      "id": "90000000-0000-4000-8000-000000000001",
+      "name": "Professora Exemplo"
+    },
+    "created_at": "2026-12-03T12:00:00Z",
+    "started_at": "2026-12-04T13:00:00Z",
+    "ended_at": "2026-12-04T15:00:00Z",
+    "deadline": "2026-12-04T15:00:00Z",
+    "closure_type": "deadline"
+  },
+  "participants": [
+    {
+      "participant_id": "20000000-0000-4000-8000-000000000001",
+      "participation_id": "30000000-0000-4000-8000-000000000001",
+      "registration": "20260000001",
+      "name": "Ana Sintética",
+      "status": "ended",
+      "late_entry": false,
+      "joined_at": "2026-12-04T12:50:00Z",
+      "left_at": "2026-12-04T14:50:00Z",
+      "computers": [
+        {
+          "computer_id": "40000000-0000-4000-8000-000000000001",
+          "hostname": "LAB-1",
+          "connection_id": "50000000-0000-4000-8000-000000000001",
+          "joined_at": "2026-12-04T12:50:00Z",
+          "ended_at": "2026-12-04T14:50:00Z"
+        }
+      ]
+    },
+    {
+      "participant_id": "20000000-0000-4000-8000-000000000002",
+      "participation_id": "30000000-0000-4000-8000-000000000002",
+      "registration": "20260000002",
+      "name": "Bruno Exemplo",
+      "status": "ended",
+      "late_entry": false,
+      "joined_at": "2026-12-04T12:51:00Z",
+      "left_at": "2026-12-04T14:51:00Z",
+      "computers": [
+        {
+          "computer_id": "40000000-0000-4000-8000-000000000002",
+          "hostname": "LAB-2",
+          "connection_id": "50000000-0000-4000-8000-000000000002",
+          "joined_at": "2026-12-04T12:51:00Z",
+          "ended_at": "2026-12-04T14:51:00Z"
+        }
+      ]
+    },
+    {
+      "participant_id": "20000000-0000-4000-8000-000000000003",
+      "participation_id": "30000000-0000-4000-8000-000000000003",
+      "registration": "20260000003",
+      "name": "Carla Sem Alerta",
+      "status": "ended",
+      "late_entry": false,
+      "joined_at": "2026-12-04T12:52:00Z",
+      "left_at": "2026-12-04T14:52:00Z",
+      "computers": [
+        {
+          "computer_id": "40000000-0000-4000-8000-000000000003",
+          "hostname": "LAB-3",
+          "connection_id": "50000000-0000-4000-8000-000000000003",
+          "joined_at": "2026-12-04T12:52:00Z",
+          "ended_at": "2026-12-04T14:52:00Z"
+        }
+      ]
+    }
+  ],
+  "alerts": [
+    {
+      "event_id": "70000000-0000-4000-8000-000000000001",
+      "participant_id": "20000000-0000-4000-8000-000000000001",
+      "participation_id": "30000000-0000-4000-8000-000000000001",
+      "connection_id": "50000000-0000-4000-8000-000000000001",
+      "origin": "client",
+      "type": "process_started",
+      "occurred_at": "2026-12-04T13:01:00Z",
+      "blacklist_item": "Programa Exemplo",
+      "evidence": {
+        "evidence_id": "60000000-0000-4000-8000-000000000001",
+        "storage_key": "sessoes/10000000-0000-4000-8000-000000000001/30000000-0000-4000-8000-000000000001/60000000-0000-4000-8000-000000000001.jpg",
+        "sha256": "27c968ebb829ad7242dff85c344c993a16a8181a0bfb4c10ed8e2d1caecb498d",
+        "status": "received"
+      }
+    },
+    {
+      "event_id": "70000000-0000-4000-8000-000000000002",
+      "participant_id": "20000000-0000-4000-8000-000000000002",
+      "participation_id": "30000000-0000-4000-8000-000000000002",
+      "connection_id": "50000000-0000-4000-8000-000000000002",
+      "origin": "client",
+      "type": "window_focus_changed",
+      "occurred_at": "2026-12-04T13:02:00Z"
+    }
+  ]
+}
