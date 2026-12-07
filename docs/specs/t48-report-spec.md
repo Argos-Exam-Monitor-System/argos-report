@@ -1913,6 +1913,29 @@ está `ready`, a mensagem é ignorada (`API-R-02`).
   mensagem. O teste do caso 3 já passava, porque o comportamento foi
   mantido.
 
+**Teste manual (Compose).** 07/12/2026, das 16:00 às 16:05.
+
+- **Ambiente:**
+  - Compose local do argos-infra (`fc4a1df`), com PostgreSQL, RabbitMQ, MinIO e Keycloak.
+  - API da T27 (`feat/relatorios-na-api`, `f810d56`) em `127.0.0.1:8080`, com o profile `local` e as chaves internas geradas na hora.
+  - O argos-report desta branch (`211816b`) em `127.0.0.1:8090`, com `ARGOS_REPORT_CONSUMER_ENABLED=true` e as credenciais de Relatórios do Compose.
+- **Pedidos:** relatório geral da sessão sintética "Prova manual T27", pela rota pública, com token real do Keycloak (`professor-a`, code + PKCE).
+- **Como o MinIO cai:** o report falou com a API por um proxy HTTP local, fora do repositório. O proxy encaminha todas as chamadas à API real e, conforme o cenário, roda `docker stop` no contêiner do MinIO logo depois da resposta do `acquire` ou do `start`. No `release`, religa o MinIO.
+- **Entregas:** as três são reais, com as esperas de 5 s e 15 s. O report foi reiniciado entre os cenários, para zerar o circuito do MinIO.
+
+| Cenário | Caso | Resultado | Reserva | DLQ |
+| --- | --- | --- | --- | --- |
+| A. Controle, sem falha | — | `pending` → `processing` → `ready` em 3,0 s. Download `200`, 35121 bytes, SHA-256 conferido. | recibo e finalização | nenhuma |
+| B. MinIO parado antes do pedido | 1 | `failed` em 20,2 s, com o erro fixo. Nenhuma chamada à reserva. | sem linha | `gerar.dlq` por `delivery_limit`; nada em `concluidos.dlq` |
+| C. MinIO parado depois de cada concessão | 2 | `failed` em 22,5 s. Na terceira entrega, `renew` e `failed` com `200`. O `failed` com recibo foi aplicado. | recibo com o erro, sem finalização | `gerar.dlq` por `delivery_limit`; nada em `concluidos.dlq` |
+| D. Como C, com o `POST /failed` respondendo `503` no proxy | 2, autorização falha | `failed` em 22,3 s, publicado sem recibo ("Falha sem recibo na última tentativa (Unavailable)") e aceito pela API. | sem conclusão | `gerar.dlq` por `delivery_limit`; nada em `concluidos.dlq` |
+| E. MinIO parado depois do `start`, só na primeira entrega | 3, retomada | `pending` → `processing` → `ready` em 7,8 s. A segunda entrega retomou a finalização sem novo `start` nem renderização. Download confere. | recibo e finalização | nenhuma |
+| F. MinIO parado depois do `start` e de cada aquisição que retoma a finalização | 3 | O relatório fica `processing`. Nenhuma chamada a `failed` e nenhum `failed` publicado. | finalização sem recibo | `gerar.dlq` por `delivery_limit` |
+
+Todos os cenários deram o resultado esperado. F confirma a limitação abaixo.
+
+No log da API não houve erro nem conclusão recusada. Depois de uma conclusão, a API responde `409` ao `release`, e o report ignora essa resposta, como antes desta correção.
+
 **Validação.**
 
 ```bash
@@ -1932,12 +1955,15 @@ registrou zero violações e JaCoCo analisou 48 classes.
   O build usou, só no `PATH` da execução, um wrapper fora do repositório
   que roda `docker build` com o builder clássico e `--network host`. O
   Dockerfile e os alvos não mudaram. No CI o build segue com BuildKit.
-- Não foi repetido o teste manual no Compose com a API da T27.
 - No caso 3, a mensagem esgotada vai para a DLQ sem status, e o relatório
   fica `pending` até que a finalização registrada seja retomada. Pela spec
   de reserva do backend, a recuperação automática depois de esgotar as
   entregas continua sendo uma decisão separada. Até lá, a retomada depende
-  de uma nova entrega do pedido.
+  de uma nova entrega do pedido. O cenário F do teste manual deixou um
+  relatório sintético `processando` no banco local `argos`.
+- No teste manual, a queda do MinIO no ponto exato foi provocada pelo proxy
+  local com `docker stop`. A API, o RabbitMQ, o MinIO e o Keycloak eram os
+  reais. O `503` do cenário D foi simulado pelo proxy.
 - Se o `failed` autorizado não for confirmado pelo broker na entrega 2, vale
   a pendência já registrada no README: a entrega vai para a DLQ, e a
   conclusão fica autorizada na reserva sem ser notificada.
