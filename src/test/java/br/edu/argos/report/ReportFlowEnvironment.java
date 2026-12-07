@@ -206,6 +206,20 @@ final class ReportFlowEnvironment implements AutoCloseable {
         settings.createClient(credentials, interceptors), settings, TEMPORARY_BUCKET);
   }
 
+  URI minioEndpoint() {
+    return settings.endpoint();
+  }
+
+  /** Identidade de Relatórios num endpoint intermediário, como o {@link TcpRelay}. */
+  ReservedReportStorage reservedStorageAt(URI endpoint) {
+    var relayed =
+        new S3StorageConfiguration(endpoint, Region.US_EAST_1, EVIDENCE_BUCKET, REPORTS_BUCKET);
+    var credentials =
+        StaticCredentialsProvider.create(
+            AwsBasicCredentials.create("fixture-report", reportSecret));
+    return new ReservedReportStorage(relayed.createClient(credentials), relayed, TEMPORARY_BUCKET);
+  }
+
   /**
    * Identidade de Relatórios apontada para um MinIO que subiu e foi parado, como o {@code docker
    * stop} da issue #13: a conexão é recusada antes de qualquer resposta HTTP.
