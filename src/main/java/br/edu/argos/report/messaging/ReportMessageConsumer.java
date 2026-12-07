@@ -33,8 +33,13 @@ public final class ReportMessageConsumer implements ChannelAwareMessageListener 
   }
 
   ReportMessageConsumer(ReservedReportGeneration generation, StatusPublisher publisher) {
+    this(generation, publisher, duration -> Thread.sleep(duration));
+  }
+
+  ReportMessageConsumer(
+      ReservedReportGeneration generation, StatusPublisher publisher, RetryWait retryWait) {
     this.delivery = (request, count) -> generation.process(request, count, publisher);
-    this.retryWait = duration -> Thread.sleep(duration);
+    this.retryWait = retryWait;
   }
 
   @Override

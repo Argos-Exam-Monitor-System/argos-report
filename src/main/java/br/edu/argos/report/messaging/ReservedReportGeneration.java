@@ -13,9 +13,11 @@ import java.io.IOException;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.logging.Logger;
 import software.amazon.awssdk.core.exception.SdkClientException;
 
 public final class ReservedReportGeneration {
+  private static final Logger LOG = Logger.getLogger(ReservedReportGeneration.class.getName());
   private final ReportReservationClient api;
   private final ReservedReportStorage storage;
   private final Renderer renderer;
@@ -35,10 +37,25 @@ public final class ReservedReportGeneration {
   boolean process(ReportRequest request, int count, StatusPublisher publisher) throws Exception {
     UUID attempt = UUID.randomUUID();
     String key = ReportProcessor.StoredReport.keyFor(request.sessionId(), request.reportId());
-    boolean existedBeforeReservation = storage.head(key).isPresent();
+    boolean existedBeforeReservation;
+    try {
+      existedBeforeReservation = storage.head(key).isPresent();
+    } catch (RuntimeException failure) {
+      return failWithoutReservation(request, count, publisher, failure);
+    }
     while (true) {
+      Acquisition acquisition;
       try {
-        Acquisition acquisition = acquire(request.reportId(), attempt);
+        acquisition = acquire(request.reportId(), attempt);
+      } catch (Rejected rejected) {
+        if (retry(rejected)) {
+          continue;
+        }
+        return failWithoutReservation(request, count, publisher, rejected);
+      } catch (RuntimeException | IOException failure) {
+        return failWithoutReservation(request, count, publisher, failure);
+      }
+      try {
         if ("concluded".equals(acquisition.state())) {
           Completion completion = acquisition.completion();
           if ("ready".equals(completion.status())) {
@@ -47,9 +64,6 @@ public final class ReservedReportGeneration {
                 new ObjectVersion(completion.pdf(), completion.definitiveVersion()));
           }
           return publish(request, completion, count, publisher);
-        }
-        if (!"granted".equals(acquisition.state()) || acquisition.lease() == null) {
-          throw new IOException("Resposta de aquisição inválida");
         }
         try (var lease = new ReportLease(api, request.reportId(), acquisition.lease())) {
           Completion completion =
@@ -64,22 +78,57 @@ public final class ReservedReportGeneration {
           return publish(request, completion, count, publisher);
         }
       } catch (Rejected rejected) {
-        if (rejected.is("reservation_occupied")) {
-          Thread.sleep(rejected.delay());
-        } else if (!rejected.is("reservation_lost") && !rejected.is("finalization_started")) {
+        if (!retry(rejected)) {
           throw rejected;
         }
       }
     }
   }
 
-  private Acquisition acquire(UUID reportId, UUID attempt) throws InterruptedException {
+  /** Volta à aquisição na reserva ocupada (após o {@code Retry-After}) ou perdida. */
+  private static boolean retry(Rejected rejected) throws InterruptedException {
+    if (rejected.is("reservation_occupied")) {
+      Thread.sleep(rejected.delay());
+      return true;
+    }
+    return rejected.is("reservation_lost") || rejected.is("finalization_started");
+  }
+
+  /**
+   * Falha no HEAD anterior à reserva ou ao adquiri-la, sem concessão e portanto sem recibo
+   * (argos-report#13). Antes da última entrega, a exceção segue para a espera e o nack ({@code
+   * 0412-espera}). Na última ({@code MQ-RT-18}), publica {@code failed} sem recibo, que a API só
+   * aceita enquanto a reserva não começou a finalizar ({@code 022-P-02}), e devolve a entrega para
+   * a DLQ.
+   */
+  private static boolean failWithoutReservation(
+      ReportRequest request, int count, StatusPublisher publisher, Exception failure)
+      throws Exception {
+    if (count < 2) {
+      throw failure;
+    }
+    LOG.warning(
+        "Relatório sem reserva na última tentativa ("
+            + failure.getClass().getSimpleName()
+            + "); publicando failed sem recibo.");
+    publisher.publish(ReportStatus.failed(request.reportId()));
+    return false;
+  }
+
+  private Acquisition acquire(UUID reportId, UUID attempt)
+      throws InterruptedException, IOException {
+    Acquisition acquisition;
     try {
-      return api.acquire(reportId, attempt);
+      acquisition = api.acquire(reportId, attempt);
     } catch (Unavailable uncertain) {
       // A concessão pode ter sido persistida apesar da perda da resposta.
-      return api.acquire(reportId, attempt);
+      acquisition = api.acquire(reportId, attempt);
     }
+    if (!"concluded".equals(acquisition.state())
+        && (!"granted".equals(acquisition.state()) || acquisition.lease() == null)) {
+      throw new IOException("Resposta de aquisição inválida");
+    }
+    return acquisition;
   }
 
   private Completion finish(
