@@ -1791,32 +1791,67 @@ target/r4-wrapper-exit-first.txt (1) e target/r4-wrapper-exit.txt (0).
 Índice preservado com a exclusão T03 e a movimentação T40; nenhuma operação
 de stage, commit ou push. Alterações anteriores mantidas.
 
-## Correção da issue #13 — `failed` sem recibo antes da reserva — 2026-12-07
+## Correção da issue #13 — `failed` antes e depois da reserva — 2026-12-07
 
 [Issue #13](https://github.com/Argos-Exam-Monitor-System/argos-report/issues/13),
 achada no teste manual da T27 do backend com o `main` em `efc14d9`. Com o
 MinIO parado, o `HeadObject` que antecede a reserva lançava
 `SdkClientException` nas três entregas. A mensagem ia para
 `api.relatorios.gerar.dlq` sem `failed` em `api.relatorios.concluidos`, e o
-relatório ficava `pending` na API.
+relatório ficava `pending` na API. O mesmo acontecia quando a falha vinha
+depois da concessão da reserva e fora do Jasper.
 
 Fontes: `MQ-RT-17`/`MQ-RT-18`, `0412-espera`, `0612-reservas`, `API-R-02` e
 `022-P-02` no registro de decisões do argos-infra (PR #56), e o header
 `receipt` em `docs/contracts/messaging.md` do backend. Segundo a `022-P-02`,
 a API aceita `failed` sem `receipt` enquanto a reserva não começou a
-finalizar nem concluiu. O contrato com a API não muda.
+finalizar nem concluiu. O contrato com a API não muda: o `POST .../failed`
+continua recebendo a concessão, o `delivery_count` e o erro.
 
-**Comportamento.** Em `ReservedReportGeneration`, a falha no HEAD anterior à
-reserva ou ao adquiri-la (API indisponível, rejeição que não seja reserva
-ocupada ou perdida, resposta de aquisição inválida) segue a `0412-espera`
-nas entregas 0 e 1: a exceção chega ao consumidor, que espera 5 s ou 15 s e
-faz nack. Na entrega 2, o serviço publica `failed` com o erro fixo "Não foi
-possível gerar o relatório.", sem `receipt`, e devolve a entrega com nack.
-O broker manda a mensagem para a DLQ por `delivery_limit`, como no `failed`
-autorizado. A reserva ocupada, perdida ou com finalização iniciada continua
-voltando à aquisição. Com a reserva adquirida, o fluxo não mudou.
+**Comportamento.** Em `ReservedReportGeneration`, nas entregas 0 e 1 nada
+muda: a exceção chega ao consumidor, que espera 5 s ou 15 s e faz nack
+(`0412-espera`). Na entrega 2 (`MQ-RT-18`), o resultado depende de onde a
+falha ocorre. Nos três casos abaixo, a reserva ocupada, perdida ou com
+finalização iniciada continua voltando à aquisição, e a
+`InterruptedException` continua sendo relançada.
+
+1. **Antes da reserva.** Falha no HEAD anterior à reserva ou ao adquiri-la:
+   API indisponível, rejeição que não seja de reserva ocupada ou perdida, ou
+   resposta de aquisição inválida. O serviço publica `failed` com o erro fixo
+   "Não foi possível gerar o relatório.", sem `receipt`, e devolve a entrega
+   com nack (`failWithoutReceipt`). O broker manda a mensagem para a DLQ por
+   `delivery_limit`.
+2. **Com a reserva concedida, antes da finalização.** Vale para tudo entre a
+   concessão e o `start` aceito pela API: o HEAD do começo do `finish`, a
+   conferência de que o PDF continua visível, o `verifyDefinitive` do PDF já
+   existente, a renderização, o `lease.renew()`, o `stage` e o próprio
+   `api.start`. O serviço chama `api.failed` com a concessão renovada,
+   `delivery_count` 2 e o erro fixo, publica o `failed` com o recibo
+   devolvido no header `receipt` e faz nack. A falha do Jasper já seguia esse
+   caminho, que agora fica num único método (`failBeforeFinalization`) para
+   todos os erros dessa fase. Se o próprio `api.failed` falhar (API
+   indisponível, concessão perdida ou outra rejeição), o serviço publica
+   `failed` sem `receipt` pelo mesmo `failWithoutReceipt` do caso 1. A API o
+   aceita enquanto a reserva não começou a finalizar (`022-P-02`). Se a API
+   responder `finalization_started`, outra titular já está finalizando, e o
+   serviço volta à aquisição para retomar essa finalização. O `failed` pode
+   chegar depois de `processing`, o que é válido porque o estado só anda
+   para frente (`API-R-02`). Só a falha do Jasper conta na métrica de falha
+   de geração, como antes.
+3. **Com a finalização iniciada.** Depois do `start` aceito, ou quando a
+   aquisição devolve uma finalização registrada: conferência da finalização
+   devolvida, `readTemporary`, `create`, `reconcile`, `verifyDefinitive` do
+   definitivo e `api.ready`. Nenhum `failed` é publicado, e o comportamento
+   foi mantido: na entrega 2, nack e DLQ sem status. Iniciar a finalização e
+   autorizar `failed` são decisões exclusivas sob o mesmo bloqueio. A API
+   recusaria o `failed` com recibo (`finalization_started`) e o sem recibo
+   (`022-P-02`). A referência temporária e os metadados ficam registrados na
+   reserva, e pela `0612-reservas` uma nova titular retoma a finalização e
+   pode concluir `ready`.
+
 Esta seção substitui, no fluxo com reserva, a frase "Ao atingir o limite,
-a entrega vai à DLQ sem `failed`" da seção de 05/12 sobre o HeadObject.
+a entrega vai à DLQ sem `failed`" da seção de 05/12 sobre o HeadObject, nos
+casos 1 e 2.
 
 **HEAD antes da reserva.** Mantido. Adquirir a reserva antes do HEAD não
 resolveria o caso, porque a própria aquisição pode falhar (API fora) e
@@ -1830,22 +1865,53 @@ está `ready`, a mensagem é ignorada (`API-R-02`).
 
 **Testes.**
 
-- `ReservationFailureUnitTest`: storage com conexão recusada no HEAD, API
-  de reserva com 503 e com 401. Para `x-delivery-count` ausente, 0 e 1:
-  espera de 5 s ou 15 s, nack e nenhuma publicação. Para 2: `failed` sem
-  `receipt`, com o erro fixo, e nack. Com o storage fora, a API de reserva
-  não é chamada.
-- `ReportFlowTest.stoppedMinioBeforeReservationPublishesFailedWithoutReceiptOnLastDelivery`:
-  RabbitMQ quorum real em Testcontainers. O MinIO sobe a partir da mesma
-  imagem de teste e é parado antes do pedido. As três entregas são reais.
-  O único status publicado é `failed`, sem header `receipt`, depois de
-  20.075 ms, ou seja, após as esperas de 5 s e 15 s. A mensagem original
-  vai para a DLQ com motivo `delivery_limit`. Não há chamada à API de
-  reserva nem à T51, nem renderização. Resumo em
+- `ReservationFailureUnitTest` (caso 1): storage com conexão recusada no
+  HEAD, API de reserva com 503 e com 401. Para `x-delivery-count` ausente, 0
+  e 1: espera de 5 s ou 15 s, nack e nenhuma publicação. Para 2: `failed`
+  sem `receipt`, com o erro fixo, e nack. Com o storage fora, a API de
+  reserva não é chamada.
+- `GrantedReservationFailureUnitTest` (casos 2 e 3, cinco testes): API de
+  reserva sintética num `HttpServer` local, que concede, renova, registra a
+  finalização e autoriza `failed`, e `S3Client` sintético que recusa a
+  conexão a partir de uma operação.
+  - HEAD dentro do `finish`: com `x-delivery-count` ausente, 0 e 1, espera
+    e nack, nada publicado e nenhum `failed` pedido. Com 2, `failed` com o
+    recibo devolvido pela API e nack, `delivery_count` 2, sem renderização
+    nem finalização.
+  - `stage`: com 0 e 1, `processing`, espera e nack. Com 2, `processing`,
+    `failed` com recibo e nack.
+  - `api.failed` com 503 e com 409 `reservation_lost`, para a falha no HEAD
+    e no `stage`: `failed` sem `receipt` e nack, com uma única tentativa de
+    autorização.
+  - Leitura temporária falhando depois do `start`: na entrega 0, espera e
+    nack. Na 2, só `processing` e nack, sem chamada a `failed`.
+- `ReportFlowTest.stoppedMinioBeforeReservationPublishesFailedWithoutReceiptOnLastDelivery`
+  (caso 1): RabbitMQ quorum real em Testcontainers. O MinIO sobe a partir da
+  mesma imagem de teste e é parado antes do pedido. As três entregas são
+  reais. O único status publicado é `failed`, sem header `receipt`, depois
+  de 20.072 ms nesta rodada, ou seja, após as esperas de 5 s e 15 s. A
+  mensagem original vai para a DLQ com motivo `delivery_limit`. Não há
+  chamada à API de reserva nem à T51, nem renderização. Resumo em
   `target/flow/minio-stopped-before-reservation.txt`.
-- Antes da correção, o mesmo teste de integração falhou com "Mensagem
-  esperada ausente em api.relatorios.concluidos", e os três casos unitários
-  falharam na entrega 2 (`[nack]` em vez de `[failed, nack]`).
+- `ReportFlowTest.stoppedMinioAfterGrantPublishesAuthorizedFailedOnLastDelivery`
+  (caso 2): RabbitMQ quorum e MinIO reais. O cliente S3 passa por um relay
+  TCP local (`TcpRelay`), parado quando a API de reserva recebe o `acquire`:
+  ele fecha as conexões abertas e recusa as novas. O MinIO compartilhado com
+  os outros testes não para. A mensagem chega com `x-delivery-count` 2,
+  depois de dois nacks do observador, como no teste do recibo `failed`. O
+  único status é `failed`, com o header `receipt` igual ao recibo da
+  conclusão na API. A mensagem vai para a DLQ por `delivery_limit`. As ações
+  na API são `acquire, renew, failed, release`, sem finalização, sem T51 e
+  sem renderização, e nenhum PDF é gravado. Resumo em
+  `target/flow/minio-stopped-after-grant.txt`.
+- Antes de cada correção, os testes novos falharam. No caso 1, o de
+  integração falhou com "Mensagem esperada ausente em
+  api.relatorios.concluidos", e os três unitários falharam na entrega 2. No
+  caso 2, com o código de produção do `0c2b884`, quatro dos cinco unitários
+  falharam: `[nack]` em vez de `[failed, nack]`, e `[processing, nack]` em
+  vez de `[processing, failed, nack]`. O de integração falhou com a mesma
+  mensagem. O teste do caso 3 já passava, porque o comportamento foi
+  mantido.
 
 **Validação.**
 
@@ -1854,11 +1920,11 @@ está `ready`, a mensagem é ignorada (`API-R-02`).
 ./mvnw -B -ntp clean verify
 ```
 
-BUILD SUCCESS em 03:39 min, código de saída 0. Foram **103 testes** sem
-falhas, erros ou ignorados, entre eles ReportFlowTest com 17 casos,
-ReservationFailureUnitTest com 3 e TransportUnitTest com 9. Spotless
-verificou 49 arquivos, Checkstyle registrou zero violações e JaCoCo analisou
-48 classes.
+BUILD SUCCESS em 03:48 min, código de saída 0. Foram **109 testes** sem
+falhas, erros ou ignorados, entre eles `ReportFlowTest` com 18 casos,
+`ReservationFailureUnitTest` com 3, `GrantedReservationFailureUnitTest` com
+5 e `TransportUnitTest` com 9. Spotless verificou 51 arquivos, Checkstyle
+registrou zero violações e JaCoCo analisou 48 classes.
 
 **Limitações.**
 
@@ -1867,7 +1933,11 @@ verificou 49 arquivos, Checkstyle registrou zero violações e JaCoCo analisou
   que roda `docker build` com o builder clássico e `--network host`. O
   Dockerfile e os alvos não mudaram. No CI o build segue com BuildKit.
 - Não foi repetido o teste manual no Compose com a API da T27.
-- Fica fora do escopo: com a reserva adquirida, uma falha de storage ou da
-  API fora do Jasper na entrega 2 (por exemplo, o MinIO cair depois da
-  concessão) ainda vai para a DLQ sem `failed`. Só a falha de renderização
-  publica `failed` com recibo.
+- No caso 3, a mensagem esgotada vai para a DLQ sem status, e o relatório
+  fica `pending` até que a finalização registrada seja retomada. Pela spec
+  de reserva do backend, a recuperação automática depois de esgotar as
+  entregas continua sendo uma decisão separada. Até lá, a retomada depende
+  de uma nova entrega do pedido.
+- Se o `failed` autorizado não for confirmado pelo broker na entrega 2, vale
+  a pendência já registrada no README: a entrega vai para a DLQ, e a
+  conclusão fica autorizada na reserva sem ser notificada.
