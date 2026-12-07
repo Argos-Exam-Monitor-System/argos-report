@@ -206,6 +206,32 @@ final class ReportFlowEnvironment implements AutoCloseable {
         settings.createClient(credentials, interceptors), settings, TEMPORARY_BUCKET);
   }
 
+  /**
+   * Identidade de Relatórios apontada para um MinIO que subiu e foi parado, como o {@code docker
+   * stop} da issue #13: a conexão é recusada antes de qualquer resposta HTTP.
+   */
+  ReservedReportStorage stoppedStorage() {
+    URI endpoint;
+    try (var stopped =
+        new GenericContainer<>(minio.getDockerImageName())
+            .withEnv("MINIO_ROOT_USER", "fixture-admin")
+            .withEnv("MINIO_ROOT_PASSWORD", UUID.randomUUID().toString())
+            .withCommand("server", "/data")
+            .withExposedPorts(9000)
+            .waitingFor(Wait.forHttp("/minio/health/ready").forPort(9000))
+            .withStartupTimeout(Duration.ofMinutes(2))) {
+      stopped.start();
+      endpoint = URI.create("http://" + stopped.getHost() + ":" + stopped.getMappedPort(9000));
+    }
+    var stoppedSettings =
+        new S3StorageConfiguration(endpoint, Region.US_EAST_1, EVIDENCE_BUCKET, REPORTS_BUCKET);
+    var credentials =
+        StaticCredentialsProvider.create(
+            AwsBasicCredentials.create("fixture-report", reportSecret));
+    return new ReservedReportStorage(
+        stoppedSettings.createClient(credentials), stoppedSettings, TEMPORARY_BUCKET);
+  }
+
   CachingConnectionFactory reportConnection() {
     var factory = new CachingConnectionFactory(rabbit.getHost(), rabbit.getAmqpPort());
     factory.setUsername("fixture-report");
