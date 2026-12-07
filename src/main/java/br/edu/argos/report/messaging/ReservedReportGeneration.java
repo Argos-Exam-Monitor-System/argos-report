@@ -9,6 +9,7 @@ import br.edu.argos.report.backend.ReportReservationClient.Unavailable;
 import br.edu.argos.report.metrics.ReportMetrics;
 import br.edu.argos.report.storage.ReservedReportStorage;
 import br.edu.argos.report.storage.ReservedReportStorage.ObjectVersion;
+import br.edu.argos.report.storage.ReservedReportStorage.Temporary;
 import java.io.IOException;
 import java.util.Objects;
 import java.util.Optional;
@@ -41,7 +42,7 @@ public final class ReservedReportGeneration {
     try {
       existedBeforeReservation = storage.head(key).isPresent();
     } catch (RuntimeException failure) {
-      return failWithoutReservation(request, count, publisher, failure);
+      return failWithoutReceipt(request, count, publisher, failure);
     }
     while (true) {
       Acquisition acquisition;
@@ -51,9 +52,9 @@ public final class ReservedReportGeneration {
         if (retry(rejected)) {
           continue;
         }
-        return failWithoutReservation(request, count, publisher, rejected);
+        return failWithoutReceipt(request, count, publisher, rejected);
       } catch (RuntimeException | IOException failure) {
-        return failWithoutReservation(request, count, publisher, failure);
+        return failWithoutReceipt(request, count, publisher, failure);
       }
       try {
         if ("concluded".equals(acquisition.state())) {
@@ -66,16 +67,14 @@ public final class ReservedReportGeneration {
           return publish(request, completion, count, publisher);
         }
         try (var lease = new ReportLease(api, request.reportId(), acquisition.lease())) {
-          Completion completion =
-              finish(
-                  request,
-                  key,
-                  count,
-                  publisher,
-                  acquisition.finalization(),
-                  lease,
-                  existedBeforeReservation);
-          return publish(request, completion, count, publisher);
+          return finish(
+              request,
+              key,
+              count,
+              publisher,
+              acquisition.finalization(),
+              lease,
+              existedBeforeReservation);
         }
       } catch (Rejected rejected) {
         if (!retry(rejected)) {
@@ -87,32 +86,76 @@ public final class ReservedReportGeneration {
 
   /** Volta à aquisição na reserva ocupada (após o {@code Retry-After}) ou perdida. */
   private static boolean retry(Rejected rejected) throws InterruptedException {
+    if (!reacquires(rejected)) {
+      return false;
+    }
     if (rejected.is("reservation_occupied")) {
       Thread.sleep(rejected.delay());
-      return true;
     }
-    return rejected.is("reservation_lost") || rejected.is("finalization_started");
+    return true;
+  }
+
+  private static boolean reacquires(Rejected rejected) {
+    return rejected.is("reservation_occupied")
+        || rejected.is("reservation_lost")
+        || rejected.is("finalization_started");
   }
 
   /**
-   * Falha no HEAD anterior à reserva ou ao adquiri-la, sem concessão e portanto sem recibo
-   * (argos-report#13). Antes da última entrega, a exceção segue para a espera e o nack ({@code
-   * 0412-espera}). Na última ({@code MQ-RT-18}), publica {@code failed} sem recibo, que a API só
-   * aceita enquanto a reserva não começou a finalizar ({@code 022-P-02}), e devolve a entrega para
-   * a DLQ.
+   * Falha sem recibo da API (argos-report#13): antes da concessão (HEAD anterior à reserva ou
+   * aquisição) ou, já com a concessão, quando a própria autorização de {@code failed} falha. Antes
+   * da última entrega, a exceção segue para a espera e o nack ({@code 0412-espera}). Na última
+   * ({@code MQ-RT-18}), publica {@code failed} sem recibo, que a API só aceita enquanto a reserva
+   * não começou a finalizar nem concluiu ({@code 022-P-02}), e devolve a entrega para a DLQ.
    */
-  private static boolean failWithoutReservation(
+  private static boolean failWithoutReceipt(
       ReportRequest request, int count, StatusPublisher publisher, Exception failure)
       throws Exception {
     if (count < 2) {
       throw failure;
     }
     LOG.warning(
-        "Relatório sem reserva na última tentativa ("
+        "Falha sem recibo na última tentativa ("
             + failure.getClass().getSimpleName()
             + "); publicando failed sem recibo.");
     publisher.publish(ReportStatus.failed(request.reportId()));
     return false;
+  }
+
+  /**
+   * Falha com a concessão e antes de a finalização começar (argos-report#13). Antes da última
+   * entrega, ou se a reserva estiver ocupada, perdida ou já finalizando, a exceção segue para a
+   * espera e o nack ou para a nova aquisição. Na última ({@code MQ-RT-18}), pede à API a conclusão
+   * {@code failed} e a publica com o recibo; se a autorização falhar por indisponibilidade ou perda
+   * da concessão, publica {@code failed} sem recibo. Se outra titular já tiver começado a
+   * finalizar, volta à aquisição para retomá-la.
+   */
+  private boolean failBeforeFinalization(
+      ReportRequest request,
+      int count,
+      StatusPublisher publisher,
+      ReportLease lease,
+      Exception failure)
+      throws Exception {
+    if (count < 2 || failure instanceof Rejected rejected && reacquires(rejected)) {
+      throw failure;
+    }
+    String error = ReportStatus.failed(request.reportId()).error();
+    Completion failed;
+    try {
+      failed = api.failed(request.reportId(), lease.renew(), count, error);
+    } catch (Rejected rejected) {
+      if (rejected.is("finalization_started")) {
+        throw rejected;
+      }
+      return failWithoutReceipt(request, count, publisher, rejected);
+    } catch (RuntimeException unauthorized) {
+      return failWithoutReceipt(request, count, publisher, unauthorized);
+    }
+    if (!"failed".equals(failed.status()) || !error.equals(failed.error())) {
+      throw new IOException("Recibo incompatível com a falha de geração");
+    }
+    return publish(request, failed, count, publisher);
   }
 
   private Acquisition acquire(UUID reportId, UUID attempt)
@@ -131,56 +174,50 @@ public final class ReservedReportGeneration {
     return acquisition;
   }
 
-  private Completion finish(
+  /**
+   * Conclui a reserva concedida. Sem finalização retomada, tudo até o {@code start} aceito pela API
+   * pode terminar em {@code failed} na última entrega. Depois dele, a API recusaria {@code failed}
+   * ({@code 022-P-02}) e a finalização registrada continua retomável ({@code 0612-reservas}).
+   */
+  private boolean finish(
       ReportRequest request,
       String key,
       int count,
       StatusPublisher publisher,
-      Finalization pending,
+      Finalization resumed,
       ReportLease lease,
       boolean existedBeforeReservation)
       throws Exception {
-    Optional<ObjectVersion> existing = storage.head(key);
+    Optional<ObjectVersion> existing;
+    Finalization pending = resumed;
     if (pending == null) {
-      if (existedBeforeReservation && existing.isEmpty()) {
-        throw new IOException("O PDF deixou de estar visível durante a aquisição");
-      }
-      byte[] bytes;
-      if (existing.isPresent()) {
-        bytes = storage.verifyDefinitive(existing.get());
-      } else {
-        lease.renew();
-        publisher.publish(ReportStatus.processing(request.reportId()));
-        var sample = metrics.start();
-        try {
-          bytes = renderer.render(request, lease::renew);
-          metrics.finished(request.type(), sample, true);
-        } catch (Rejected | Unavailable | InterruptedException interrupted) {
-          throw interrupted;
-        } catch (Exception failure) {
-          metrics.failed(request.type());
-          metrics.finished(request.type(), sample, false);
-          if (count < 2) {
-            throw failure;
-          }
-          String error = ReportStatus.failed(request.reportId()).error();
-          Completion failed = api.failed(request.reportId(), lease.renew(), count, error);
-          if (!"failed".equals(failed.status()) || !error.equals(failed.error())) {
-            throw new IOException("Recibo incompatível com a falha de geração");
-          }
-          return failed;
+      Temporary staged;
+      try {
+        existing = storage.head(key);
+        if (existedBeforeReservation && existing.isEmpty()) {
+          throw new IOException("O PDF deixou de estar visível durante a aquisição");
         }
+        byte[] bytes =
+            existing.isPresent()
+                ? storage.verifyDefinitive(existing.get())
+                : render(request, publisher, lease);
+        lease.renew();
+        staged = storage.stage(request.reportId(), key, bytes);
+        pending =
+            api.start(
+                request.reportId(), lease.renew(), staged.key(), staged.version(), staged.pdf());
+      } catch (InterruptedException interrupted) {
+        throw interrupted;
+      } catch (Exception failure) {
+        return failBeforeFinalization(request, count, publisher, lease, failure);
       }
-      lease.renew();
-      var staged = storage.stage(request.reportId(), key, bytes);
-      pending =
-          api.start(
-              request.reportId(), lease.renew(), staged.key(), staged.version(), staged.pdf());
       if (!pending.temporaryKey().equals(staged.key())
           || !pending.temporaryVersion().equals(staged.version())
           || !pending.pdf().equals(staged.pdf())) {
         throw new IOException("Finalização retornada diverge da versão temporária");
       }
+    } else {
+      existing = storage.head(key);
     }
     validateKey(key, pending.pdf().storageKey());
     ObjectVersion definitive;
@@ -216,7 +253,26 @@ public final class ReservedReportGeneration {
         || !pending.pdf().equals(completion.pdf())) {
       throw new IOException("Recibo incompatível com a finalização");
     }
-    return completion;
+    return publish(request, completion, count, publisher);
+  }
+
+  /** Gera o PDF com o Jasper; a falha segue para {@link #failBeforeFinalization}. */
+  private byte[] render(ReportRequest request, StatusPublisher publisher, ReportLease lease)
+      throws Exception {
+    lease.renew();
+    publisher.publish(ReportStatus.processing(request.reportId()));
+    var sample = metrics.start();
+    try {
+      byte[] bytes = renderer.render(request, lease::renew);
+      metrics.finished(request.type(), sample, true);
+      return bytes;
+    } catch (Rejected | Unavailable | InterruptedException interrupted) {
+      throw interrupted;
+    } catch (Exception failure) {
+      metrics.failed(request.type());
+      metrics.finished(request.type(), sample, false);
+      throw failure;
+    }
   }
 
   private boolean publish(

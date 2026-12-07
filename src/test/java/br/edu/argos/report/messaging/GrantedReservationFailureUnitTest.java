@@ -1,0 +1,357 @@
+package br.edu.argos.report.messaging;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import br.edu.argos.report.backend.ReportApiConfiguration;
+import br.edu.argos.report.backend.ReportReservationClient;
+import br.edu.argos.report.metrics.ReportMetrics;
+import br.edu.argos.report.storage.ReservedReportStorage;
+import br.edu.argos.report.storage.S3StorageConfiguration;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.rabbitmq.client.Channel;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.lang.reflect.Proxy;
+import java.net.ConnectException;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import software.amazon.awssdk.core.exception.SdkClientException;
+import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.PutObjectResponse;
+import software.amazon.awssdk.services.s3.model.S3Exception;
+
+/**
+ * Falhas depois da concessão da reserva (argos-report#13). Antes de a finalização começar, a última
+ * entrega ({@code MQ-RT-18}) pede {@code failed} à API e publica com o recibo; se a própria
+ * autorização falhar, publica sem recibo ({@code 022-P-02}). Depois do {@code start}, nenhum {@code
+ * failed} é publicado. Antes da última entrega, espera e nack ({@code 0412-espera}).
+ */
+class GrantedReservationFailureUnitTest {
+  private static final Integer[] EARLY_COUNTS = {null, 0, 1};
+  private static final String ERROR = "Não foi possível gerar o relatório.";
+  private static final ObjectMapper JSON = new ObjectMapper();
+  private final List<String> apiCalls = new CopyOnWriteArrayList<>();
+  private final List<Integer> failedCounts = new CopyOnWriteArrayList<>();
+  private final AtomicInteger heads = new AtomicInteger();
+  private final AtomicInteger renders = new AtomicInteger();
+  private final UUID leaseToken = UUID.randomUUID();
+  private HttpServer api;
+  private UUID receipt;
+  private int failedStatus;
+  private String failedCode;
+
+  /** Falha do MinIO a partir de uma operação: HEAD depois da concessão, stage ou leitura. */
+  private enum Down {
+    HEAD_AFTER_GRANT,
+    STAGE,
+    READ_TEMPORARY
+  }
+
+  @BeforeEach
+  void startApi() throws Exception {
+    failedStatus = 200;
+    api = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    api.createContext("/", this::reservation);
+    api.start();
+  }
+
+  @AfterEach
+  void stopApi() {
+    api.stop(0);
+  }
+
+  @Test
+  void storageDownAfterGrantPublishesAuthorizedFailedOnlyOnLastDelivery() throws Exception {
+    for (Integer count : EARLY_COUNTS) {
+      var statuses = new ArrayList<ReportStatus>();
+      var actions = deliver(Down.HEAD_AFTER_GRANT, count, statuses);
+      assertEquals(List.of(count == null || count == 0 ? "wait:5" : "wait:15", "nack"), actions);
+      assertEquals(List.of(), statuses, "Nada é publicado antes da última entrega");
+      assertTrue(apiCalls.contains("acquire"), "A falha ocorre depois da concessão");
+      assertTrue(!apiCalls.contains("failed"), "failed só é pedido na última entrega");
+    }
+
+    var statuses = new ArrayList<ReportStatus>();
+    var actions = deliver(Down.HEAD_AFTER_GRANT, 2, statuses);
+    // O nack da última entrega leva a mensagem à DLQ por delivery_limit.
+    assertEquals(List.of("failed", "nack"), actions);
+    assertAuthorizedFailed(statuses.getFirst());
+    assertEquals(List.of(2), failedCounts);
+    assertEquals(0, renders.get(), "Sem HEAD conclusivo não há geração");
+    assertTrue(!apiCalls.contains("finalization"), "A finalização não começou");
+  }
+
+  @Test
+  void stageFailureAfterProcessingPublishesAuthorizedFailedOnLastDelivery() throws Exception {
+    for (Integer count : EARLY_COUNTS) {
+      var statuses = new ArrayList<ReportStatus>();
+      var actions = deliver(Down.STAGE, count, statuses);
+      assertEquals(
+          List.of("processing", count == null || count == 0 ? "wait:5" : "wait:15", "nack"),
+          actions);
+    }
+    assertEquals(List.of(), failedCounts);
+
+    var statuses = new ArrayList<ReportStatus>();
+    var actions = deliver(Down.STAGE, 2, statuses);
+    // failed depois de processing é válido: o estado só anda para frente (API-R-02).
+    assertEquals(List.of("processing", "failed", "nack"), actions);
+    assertAuthorizedFailed(statuses.get(1));
+    assertEquals(List.of(2), failedCounts);
+    assertTrue(!apiCalls.contains("finalization"), "A finalização não começou");
+  }
+
+  @Test
+  void unavailableFailedAuthorizationPublishesFailedWithoutReceipt() throws Exception {
+    failedStatus = 503;
+    assertFailedWithoutReceipt(Down.HEAD_AFTER_GRANT);
+    assertFailedWithoutReceipt(Down.STAGE);
+  }
+
+  @Test
+  void lostGrantOnFailedAuthorizationPublishesFailedWithoutReceipt() throws Exception {
+    failedStatus = 409;
+    failedCode = "reservation_lost";
+    assertFailedWithoutReceipt(Down.HEAD_AFTER_GRANT);
+    assertFailedWithoutReceipt(Down.STAGE);
+  }
+
+  @Test
+  void failureAfterFinalizationStartedPublishesNoFailed() throws Exception {
+    var early = new ArrayList<ReportStatus>();
+    assertEquals(List.of("processing", "wait:5", "nack"), deliver(Down.READ_TEMPORARY, 0, early));
+
+    var statuses = new ArrayList<ReportStatus>();
+    var actions = deliver(Down.READ_TEMPORARY, 2, statuses);
+    // A API recusaria failed (022-P-02); a recuperação da 0612-reservas ainda pode concluir ready.
+    assertEquals(List.of("processing", "nack"), actions);
+    assertTrue(apiCalls.contains("finalization"), "A finalização começou");
+    assertTrue(!apiCalls.contains("failed"), "Nenhum failed é pedido à API");
+    assertEquals(List.of(), failedCounts);
+  }
+
+  private void assertFailedWithoutReceipt(Down down) throws Exception {
+    failedCounts.clear();
+    var statuses = new ArrayList<ReportStatus>();
+    var actions = deliver(down, 2, statuses);
+    var expected = new ArrayList<String>();
+    if (down == Down.STAGE) {
+      expected.add("processing");
+    }
+    expected.add("failed");
+    expected.add("nack");
+    assertEquals(expected, actions);
+    var failed = statuses.getLast();
+    assertEquals("failed", failed.status());
+    assertEquals(ERROR, failed.error());
+    assertNull(failed.receipt(), "Sem autorização da API não há recibo (022-P-02)");
+    assertEquals(List.of(2), failedCounts, "A autorização foi tentada uma vez");
+  }
+
+  private void assertAuthorizedFailed(ReportStatus failed) {
+    assertEquals("failed", failed.status());
+    assertEquals(ERROR, failed.error());
+    assertNotNull(receipt);
+    assertEquals(receipt, failed.receipt(), "failed autorizado leva o recibo da API");
+    assertNull(failed.storageKey());
+  }
+
+  private List<String> deliver(Down down, Integer count, List<ReportStatus> statuses)
+      throws Exception {
+    apiCalls.clear();
+    heads.set(0);
+    var actions = new ArrayList<String>();
+    var settings =
+        new ReportApiConfiguration(
+            URI.create("http://127.0.0.1:" + api.getAddress().getPort()),
+            Duration.ofSeconds(2),
+            Duration.ofSeconds(2));
+    byte[] pdf = syntheticPdf();
+    try (var client =
+            new ReportReservationClient(
+                settings, Map.of(ReportReservationClient.KEY_ENV, "synthetic-key"));
+        var storage =
+            new ReservedReportStorage(
+                s3(down, pdf),
+                new S3StorageConfiguration(
+                    URI.create("http://127.0.0.1:9"),
+                    Region.US_EAST_1,
+                    "argos-evidencias",
+                    "argos-relatorios"),
+                "argos-relatorios-temporarios")) {
+      var generation =
+          new ReservedReportGeneration(
+              client,
+              storage,
+              (request, check) -> {
+                renders.incrementAndGet();
+                return pdf;
+              },
+              new ReportMetrics(new SimpleMeterRegistry()));
+      new ReportMessageConsumer(
+              generation,
+              status -> {
+                statuses.add(status);
+                actions.add(status.status());
+              },
+              wait -> actions.add("wait:" + wait.toSeconds()))
+          .onMessage(
+              TransportUnitTest.message(TransportUnitTest.request(), count), channel(actions));
+    }
+    return actions;
+  }
+
+  /** API de reserva sintética: concede, renova, registra a finalização e autoriza failed. */
+  private void reservation(HttpExchange exchange) throws IOException {
+    try (exchange) {
+      String path = exchange.getRequestURI().getPath();
+      String action = path.substring(path.lastIndexOf('/') + 1);
+      apiCalls.add(action);
+      var body = JSON.readTree(exchange.getRequestBody());
+      var lease =
+          Map.of(
+              "token",
+              leaseToken.toString(),
+              "version",
+              1,
+              "expires_at",
+              Instant.now().plusSeconds(60).toString());
+      switch (action) {
+        case "acquire" -> reply(exchange, 200, Map.of("state", "granted", "lease", lease));
+        case "renew" -> reply(exchange, 200, lease);
+        case "release" -> exchange.sendResponseHeaders(204, -1);
+        case "finalization" ->
+            reply(
+                exchange,
+                200,
+                Map.of(
+                    "finalization_id",
+                    UUID.randomUUID().toString(),
+                    "temporary_key",
+                    body.path("temporary_key").asText(),
+                    "temporary_version",
+                    body.path("temporary_version").asText(),
+                    "pdf",
+                    body.path("pdf")));
+        case "failed" -> {
+          failedCounts.add(body.path("delivery_count").asInt());
+          if (failedStatus == 200) {
+            receipt = UUID.randomUUID();
+            reply(
+                exchange,
+                200,
+                Map.of(
+                    "receipt",
+                    receipt.toString(),
+                    "status",
+                    "failed",
+                    "error",
+                    body.path("error").asText()));
+          } else if (failedCode != null) {
+            reply(exchange, failedStatus, Map.of("code", failedCode));
+          } else {
+            exchange.sendResponseHeaders(failedStatus, -1);
+          }
+        }
+        default -> exchange.sendResponseHeaders(404, -1);
+      }
+    }
+  }
+
+  private static void reply(HttpExchange exchange, int status, Object body) throws IOException {
+    byte[] bytes = JSON.writeValueAsBytes(body);
+    exchange.getResponseHeaders().set("Content-Type", "application/json");
+    exchange.sendResponseHeaders(status, bytes.length);
+    exchange.getResponseBody().write(bytes);
+  }
+
+  /**
+   * MinIO sintético: sem PDF definitivo e recusando a conexão a partir da operação indicada, como
+   * um {@code docker stop} depois da concessão.
+   */
+  private S3Client s3(Down down, byte[] pdf) {
+    return (S3Client)
+        Proxy.newProxyInstance(
+            S3Client.class.getClassLoader(),
+            new Class<?>[] {S3Client.class},
+            (proxy, method, args) ->
+                switch (method.getName()) {
+                  case "headObject" -> {
+                    if (heads.incrementAndGet() > 1 && down == Down.HEAD_AFTER_GRANT) {
+                      throw refused();
+                    }
+                    throw S3Exception.builder().statusCode(404).message("synthetic").build();
+                  }
+                  case "putObject" -> {
+                    if (down == Down.STAGE) {
+                      throw refused();
+                    }
+                    yield PutObjectResponse.builder().versionId("v-" + pdf.length).build();
+                  }
+                  case "getObjectAsBytes" -> {
+                    if (down == Down.READ_TEMPORARY) {
+                      throw refused();
+                    }
+                    throw new AssertionError("Leitura inesperada");
+                  }
+                  case "close" -> null;
+                  default ->
+                      throw new AssertionError("Operação S3 inesperada: " + method.getName());
+                });
+  }
+
+  private static SdkClientException refused() {
+    return SdkClientException.builder()
+        .message("Unable to execute HTTP request")
+        .cause(new ConnectException("Connection refused"))
+        .build();
+  }
+
+  private static byte[] syntheticPdf() throws IOException {
+    try (var document = new PDDocument();
+        var output = new ByteArrayOutputStream()) {
+      document.addPage(new PDPage());
+      document.save(output);
+      return output.toByteArray();
+    }
+  }
+
+  private static Channel channel(List<String> actions) {
+    return (Channel)
+        Proxy.newProxyInstance(
+            Channel.class.getClassLoader(),
+            new Class<?>[] {Channel.class},
+            (proxy, method, args) -> {
+              switch (method.getName()) {
+                case "basicAck" -> actions.add("ack");
+                case "basicNack" -> {
+                  assertEquals(false, args[1]);
+                  assertEquals(true, args[2]);
+                  actions.add("nack");
+                }
+                default -> throw new AssertionError("Operação inesperada: " + method.getName());
+              }
+              return null;
+            });
+  }
+}
