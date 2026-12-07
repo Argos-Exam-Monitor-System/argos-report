@@ -1790,3 +1790,84 @@ target/r4-verify-first.log e target/r4-verify.log. Códigos capturados em
 target/r4-wrapper-exit-first.txt (1) e target/r4-wrapper-exit.txt (0).
 Índice preservado com a exclusão T03 e a movimentação T40; nenhuma operação
 de stage, commit ou push. Alterações anteriores mantidas.
+
+## Correção da issue #13 — `failed` sem recibo antes da reserva — 2026-12-07
+
+[Issue #13](https://github.com/Argos-Exam-Monitor-System/argos-report/issues/13),
+achada no teste manual da T27 do backend com o `main` em `efc14d9`. Com o
+MinIO parado, o `HeadObject` que antecede a reserva lançava
+`SdkClientException` nas três entregas. A mensagem ia para
+`api.relatorios.gerar.dlq` sem `failed` em `api.relatorios.concluidos`, e o
+relatório ficava `pending` na API.
+
+Fontes: `MQ-RT-17`/`MQ-RT-18`, `0412-espera`, `0612-reservas`, `API-R-02` e
+`022-P-02` no registro de decisões do argos-infra (PR #56), e o header
+`receipt` em `docs/contracts/messaging.md` do backend. Segundo a `022-P-02`,
+a API aceita `failed` sem `receipt` enquanto a reserva não começou a
+finalizar nem concluiu. O contrato com a API não muda.
+
+**Comportamento.** Em `ReservedReportGeneration`, a falha no HEAD anterior à
+reserva ou ao adquiri-la (API indisponível, rejeição que não seja reserva
+ocupada ou perdida, resposta de aquisição inválida) segue a `0412-espera`
+nas entregas 0 e 1: a exceção chega ao consumidor, que espera 5 s ou 15 s e
+faz nack. Na entrega 2, o serviço publica `failed` com o erro fixo "Não foi
+possível gerar o relatório.", sem `receipt`, e devolve a entrega com nack.
+O broker manda a mensagem para a DLQ por `delivery_limit`, como no `failed`
+autorizado. A reserva ocupada, perdida ou com finalização iniciada continua
+voltando à aquisição. Com a reserva adquirida, o fluxo não mudou.
+Esta seção substitui, no fluxo com reserva, a frase "Ao atingir o limite,
+a entrega vai à DLQ sem `failed`" da seção de 05/12 sobre o HeadObject.
+
+**HEAD antes da reserva.** Mantido. Adquirir a reserva antes do HEAD não
+resolveria o caso, porque a própria aquisição pode falhar (API fora) e
+continuaria sem `failed`. A publicação sem recibo na última entrega é
+necessária de qualquer forma e cobre os dois pontos. Manter a ordem
+preserva a dupla consulta da `0612-reservas` descrita acima (antes e depois
+da concessão), que detecta o PDF que deixa de ser visível durante a
+aquisição. A API decide pelo estado da reserva: se outra instância já
+começou a finalizar, o `failed` sem recibo é recusado; se o relatório já
+está `ready`, a mensagem é ignorada (`API-R-02`).
+
+**Testes.**
+
+- `ReservationFailureUnitTest`: storage com conexão recusada no HEAD, API
+  de reserva com 503 e com 401. Para `x-delivery-count` ausente, 0 e 1:
+  espera de 5 s ou 15 s, nack e nenhuma publicação. Para 2: `failed` sem
+  `receipt`, com o erro fixo, e nack. Com o storage fora, a API de reserva
+  não é chamada.
+- `ReportFlowTest.stoppedMinioBeforeReservationPublishesFailedWithoutReceiptOnLastDelivery`:
+  RabbitMQ quorum real em Testcontainers. O MinIO sobe a partir da mesma
+  imagem de teste e é parado antes do pedido. As três entregas são reais.
+  O único status publicado é `failed`, sem header `receipt`, depois de
+  20.075 ms, ou seja, após as esperas de 5 s e 15 s. A mensagem original
+  vai para a DLQ com motivo `delivery_limit`. Não há chamada à API de
+  reserva nem à T51, nem renderização. Resumo em
+  `target/flow/minio-stopped-before-reservation.txt`.
+- Antes da correção, o mesmo teste de integração falhou com "Mensagem
+  esperada ausente em api.relatorios.concluidos", e os três casos unitários
+  falharam na entrega 2 (`[nack]` em vez de `[failed, nack]`).
+
+**Validação.**
+
+```bash
+./mvnw -B -ntp spotless:apply
+./mvnw -B -ntp clean verify
+```
+
+BUILD SUCCESS em 03:39 min, código de saída 0. Foram **103 testes** sem
+falhas, erros ou ignorados, entre eles ReportFlowTest com 17 casos,
+ReservationFailureUnitTest com 3 e TransportUnitTest com 9. Spotless
+verificou 49 arquivos, Checkstyle registrou zero violações e JaCoCo analisou
+48 classes.
+
+**Limitações.**
+
+- Neste ambiente Linux não há buildx, e o `MinioTestImages` exige BuildKit.
+  O build usou, só no `PATH` da execução, um wrapper fora do repositório
+  que roda `docker build` com o builder clássico e `--network host`. O
+  Dockerfile e os alvos não mudaram. No CI o build segue com BuildKit.
+- Não foi repetido o teste manual no Compose com a API da T27.
+- Fica fora do escopo: com a reserva adquirida, uma falha de storage ou da
+  API fora do Jasper na entrega 2 (por exemplo, o MinIO cair depois da
+  concessão) ainda vai para a DLQ sem `failed`. Só a falha de renderização
+  publica `failed` com recibo.

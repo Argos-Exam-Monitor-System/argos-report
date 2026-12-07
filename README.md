@@ -219,7 +219,10 @@ publica processing, processa/persiste, publica ready e só então envia ack.
 Falhas usam x-delivery-count (ausente = 0), espera real de 5 s ou 15 s antes
 do nack com requeue; na entrega de valor 2 publica failed antes do nack.
 O broker encaminha à DLQ pelo limite da fila quorum. Não há republicação
-na fila de entrada.
+na fila de entrada. No fluxo com reserva, a falha no HEAD que antecede a
+reserva ou ao adquiri-la também publica failed na entrega de valor 2, sem o
+header `receipt`, que a API aceita enquanto a reserva não começou a
+finalizar (`022-P-02`; issue #13).
 
 **Pendência antes da ativação:** se failed não for confirmado na última
 entrega, o consumidor registra uma mensagem fixa e devolve a entrega com
