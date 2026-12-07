@@ -1829,12 +1829,8 @@ finalização iniciada continua voltando à aquisição, e a
    `delivery_count` 2 e o erro fixo, publica o `failed` com o recibo
    devolvido no header `receipt` e faz nack. A falha do Jasper já seguia esse
    caminho, que agora fica num único método (`failBeforeFinalization`) para
-   todos os erros dessa fase. Se o próprio `api.failed` falhar (API
-   indisponível, concessão perdida ou outra rejeição), o serviço publica
-   `failed` sem `receipt` pelo mesmo `failWithoutReceipt` do caso 1. A API o
-   aceita enquanto a reserva não começou a finalizar (`022-P-02`). Se a API
-   responder `finalization_started`, outra titular já está finalizando, e o
-   serviço volta à aquisição para retomar essa finalização. O `failed` pode
+   todos os erros dessa fase. Quando o próprio `api.failed` falha, valem os
+   ajustes da revisão descritos abaixo. O `failed` pode
    chegar depois de `processing`, o que é válido porque o estado só anda
    para frente (`API-R-02`). Só a falha do Jasper conta na métrica de falha
    de geração, como antes.
@@ -1848,6 +1844,54 @@ finalização iniciada continua voltando à aquisição, e a
    (`022-P-02`). A referência temporária e os metadados ficam registrados na
    reserva, e pela `0612-reservas` uma nova titular retoma a finalização e
    pode concluir `ready`.
+
+**Ajustes da revisão: falha do próprio `api.failed`.** A API só aceita
+`failed` sem recibo se a reserva não começou a finalizar e não tem recibo
+gravado (`ApplyReportCompletionUseCase.checkReceipt`, `022-P-02`); fora
+disso, a mensagem vai para `api.relatorios.concluidos.dlq` e o relatório não
+muda. Pela spec `reserva-geracao-relatorio.md` do backend, repetir a
+autorização com o mesmo conteúdo e a mesma concessão devolve o mesmo
+resultado; depois de um `failed` autorizado, a aquisição devolve `concluded`
+com a conclusão; e a tentativa vigente com a concessão válida recebe a mesma
+concessão. Com isso, dois casos da primeira versão deixavam o relatório
+errado, e a correção os trata assim:
+
+1. **Resposta perdida do `api.failed`** (indisponibilidade ou erro de
+   transporte, não `Rejected`). A API podia ter gravado o `failed` e o
+   recibo; o `failed` sem recibo seria recusado, e o relatório ficaria
+   `pending`, o mesmo sintoma da issue #13. Agora:
+   - o serviço guarda a prova devolvida por `lease.renew()` e repete o
+     `api.failed` uma vez com o mesmo conteúdo e a mesma prova, como o
+     `acquire` já fazia com a resposta perdida;
+   - se a repetição também falhar, faz uma única aquisição com a mesma
+     tentativa (`reconcileFailed`). Se ela devolver `concluded`, publica essa
+     conclusão com o recibo dela, pelo mesmo `publishConcluded` do laço
+     principal;
+   - se a aquisição falhar ou devolver a concessão (o `failed` não foi
+     gravado), publica `failed` sem recibo, como antes, e libera essa
+     concessão com um `ReportLease`, para não prender a reserva até expirar;
+   - no máximo uma repetição do `failed` e uma aquisição, sem laço enquanto
+     a API oscila. Uma falha da própria renovação antes do `failed` segue o
+     mesmo caminho da conferência.
+   - Dois casos de borda: se a aquisição de conferência devolver a reserva
+     ocupada por outra titular, o serviço volta à aquisição, pelo mesmo
+     motivo do ajuste 2. Se ela devolver uma finalização registrada (um
+     `start` gravado com a resposta perdida), nada é publicado, como no
+     caso 3, porque a API recusaria o `failed`.
+2. **Concessão perdida no `api.failed`.** Com `reservation_lost` no
+   `api.failed` (ou no `lease.renew()` antes dele), outra instância pode
+   estar com a reserva e gerando o relatório. O `failed` sem recibo faria a
+   API marcá-lo `failed` antes da hora, e o `ready` da outra seria ignorado.
+   Agora o `reservation_lost` é tratado como o `finalization_started`: a
+   exceção volta ao laço do `process`, que adquire de novo. Se ninguém
+   estiver com a reserva, o serviço recebe uma concessão nova, falha de novo
+   (com o MinIO ainda fora) e publica `failed` com recibo. Se outra
+   instância estiver com ela, a aquisição espera a reserva ocupada (pelo
+   `Retry-After`) até receber `concluded`, e o serviço publica a conclusão
+   da outra. Outra rejeição do `api.failed` (por exemplo, `401`) continua
+   publicando `failed` sem recibo, sem repetir.
+
+O contrato e as rotas da API não mudam.
 
 Esta seção substitui, no fluxo com reserva, a frase "Ao atingir o limite,
 a entrega vai à DLQ sem `failed`" da seção de 05/12 sobre o HeadObject, nos
@@ -1880,9 +1924,22 @@ está `ready`, a mensagem é ignorada (`API-R-02`).
     nem finalização.
   - `stage`: com 0 e 1, `processing`, espera e nack. Com 2, `processing`,
     `failed` com recibo e nack.
-  - `api.failed` com 503 e com 409 `reservation_lost`, para a falha no HEAD
-    e no `stage`: `failed` sem `receipt` e nack, com uma única tentativa de
-    autorização.
+  - `api.failed` sempre com 503, para a falha no HEAD e no `stage`: uma
+    repetição e uma aquisição extra. Com a aquisição em 503 ou devolvendo a
+    concessão, `failed` sem `receipt` e nack; a concessão devolvida é
+    liberada.
+  - `api.failed` com 401: `failed` sem `receipt`, sem repetição nem
+    aquisição extra.
+  - Resposta do `failed` perdida e repetição com 200: `failed` com o recibo
+    gravado, as duas chamadas com a mesma prova e sem renovação entre elas.
+  - As duas respostas do `failed` perdidas: a aquisição devolve `concluded`
+    e sai `failed` com esse recibo.
+  - `api.failed` sem resposta e aquisição com finalização registrada: nada
+    é publicado.
+  - `reservation_lost` no `api.failed`: a nova aquisição concede outra
+    concessão, a falha se repete e sai `failed` com recibo; ou a aquisição
+    espera a reserva ocupada e recebe `concluded` de outra titular, e sai a
+    conclusão dela.
   - Leitura temporária falhando depois do `start`: na entrega 0, espera e
     nack. Na 2, só `processing` e nack, sem chamada a `failed`.
 - `ReportFlowTest.stoppedMinioBeforeReservationPublishesFailedWithoutReceiptOnLastDelivery`
@@ -1911,7 +1968,11 @@ está `ready`, a mensagem é ignorada (`API-R-02`).
   falharam: `[nack]` em vez de `[failed, nack]`, e `[processing, nack]` em
   vez de `[processing, failed, nack]`. O de integração falhou com a mesma
   mensagem. O teste do caso 3 já passava, porque o comportamento foi
-  mantido.
+  mantido. Nos ajustes da revisão, com o código de produção do `40215db`,
+  seis dos dez unitários falharam: os novos de resposta perdida, de
+  concessão perdida e de finalização registrada, e o de API sempre fora
+  (uma só tentativa em vez de duas). Os quatro de comportamento mantido,
+  entre eles o do `401`, passaram.
 
 **Teste manual (Compose).** 07/12/2026, das 16:00 às 16:05.
 
@@ -1936,6 +1997,17 @@ Todos os cenários deram o resultado esperado. F confirma a limitação abaixo.
 
 No log da API não houve erro nem conclusão recusada. Depois de uma conclusão, a API responde `409` ao `release`, e o report ignora essa resposta, como antes desta correção.
 
+**Teste manual dos ajustes da revisão (Compose).** 07/12/2026, das 16:26 às 16:30, no mesmo ambiente, com o argos-report em `ef06fa4`. O MinIO cai depois de cada concessão, como no cenário C. O proxy ganhou a variante em que o `POST /failed` chega à API, mas a resposta ao report vira `503`.
+
+| Cenário | Resultado | Reserva | DLQ |
+| --- | --- | --- | --- |
+| A2. Controle, sem falha | `ready` em 3,3 s. Download com SHA-256 conferido. | recibo e finalização | nenhuma |
+| G1. Resposta do primeiro `POST /failed` perdida | `failed` em 22,5 s. A repetição, sem renovação entre as duas chamadas, devolveu o recibo gravado, e o `failed` saiu com ele. A API aplicou. | recibo com o erro, sem finalização | `gerar.dlq` por `delivery_limit`; nada em `concluidos.dlq` |
+| G2. Respostas dos dois `POST /failed` perdidas | `failed` em 22,7 s. A aquisição de conferência devolveu `concluded`, e o `failed` saiu com esse recibo. A API aplicou. | recibo com o erro, sem finalização | `gerar.dlq` por `delivery_limit`; nada em `concluidos.dlq` |
+| D2. `POST /failed` com `503` sem chegar à API (repetição do D) | `failed` em 22,7 s, sem recibo, depois de uma repetição e uma aquisição, que devolveu a concessão e a liberou (`release` `204`). A API aplicou, porque a reserva não tinha recibo nem finalização. | sem conclusão | `gerar.dlq` por `delivery_limit`; nada em `concluidos.dlq` |
+
+Os quatro cenários deram o resultado esperado. No log da API não houve erro nem conclusão recusada. Antes do ajuste 1, o G1 e o G2 terminariam com `failed` sem recibo recusado pela API e o relatório `pending`.
+
 **Validação.**
 
 ```bash
@@ -1943,10 +2015,10 @@ No log da API não houve erro nem conclusão recusada. Depois de uma conclusão,
 ./mvnw -B -ntp clean verify
 ```
 
-BUILD SUCCESS em 03:48 min, código de saída 0. Foram **109 testes** sem
-falhas, erros ou ignorados, entre eles `ReportFlowTest` com 18 casos,
-`ReservationFailureUnitTest` com 3, `GrantedReservationFailureUnitTest` com
-5 e `TransportUnitTest` com 9. Spotless verificou 51 arquivos, Checkstyle
+Com os ajustes da revisão (`ef06fa4`): BUILD SUCCESS em 03:56 min, código
+de saída 0. Foram **114 testes** sem falhas, erros ou ignorados, entre eles
+`ReportFlowTest` com 18 casos, `ReservationFailureUnitTest` com 3,
+`GrantedReservationFailureUnitTest` com 10 e `TransportUnitTest` com 9. Spotless verificou 51 arquivos, Checkstyle
 registrou zero violações e JaCoCo analisou 48 classes.
 
 **Limitações.**
@@ -1956,14 +2028,21 @@ registrou zero violações e JaCoCo analisou 48 classes.
   que roda `docker build` com o builder clássico e `--network host`. O
   Dockerfile e os alvos não mudaram. No CI o build segue com BuildKit.
 - No caso 3, a mensagem esgotada vai para a DLQ sem status, e o relatório
-  fica `pending` até que a finalização registrada seja retomada. Pela spec
-  de reserva do backend, a recuperação automática depois de esgotar as
-  entregas continua sendo uma decisão separada. Até lá, a retomada depende
-  de uma nova entrega do pedido. O cenário F do teste manual deixou um
-  relatório sintético `processando` no banco local `argos`.
+  fica `pending` ou `processing` até que a finalização registrada seja
+  retomada. Pela spec de reserva do backend, a recuperação automática
+  depois de esgotar as entregas continua sendo uma decisão separada. Até lá,
+  a retomada depende de uma nova entrega do pedido. O cenário F do teste
+  manual deixou um relatório sintético `processando` no banco local `argos`.
+- Se a API ficar fora no `failed`, na repetição e na aquisição de
+  conferência, o `failed` sai sem recibo. Se a API tiver gravado o `failed`
+  nesse meio-tempo, ela o recusa, e o relatório fica `pending` até um novo
+  pedido. São três falhas seguidas da API na mesma entrega; o limite evita
+  laço enquanto ela oscila.
 - No teste manual, a queda do MinIO no ponto exato foi provocada pelo proxy
   local com `docker stop`. A API, o RabbitMQ, o MinIO e o Keycloak eram os
-  reais. O `503` do cenário D foi simulado pelo proxy.
+  reais. O `503` dos cenários D e D2 e as respostas perdidas de G1 e G2
+  foram simulados pelo proxy, que nesses dois últimos encaminhou o `failed`
+  à API real.
 - Se o `failed` autorizado não for confirmado pelo broker na entrega 2, vale
   a pendência já registrada no README: a entrega vai para a DLQ, e a
   conclusão fica autorizada na reserva sem ser notificada.

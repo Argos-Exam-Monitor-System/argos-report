@@ -224,9 +224,13 @@ publica failed quando a falha ocorre antes de a finalização começar (issue
 #13). Se a falha ocorre antes da reserva (no HEAD que a antecede ou na
 aquisição), o failed sai sem o header `receipt`. Com a reserva concedida e
 antes do `start` da finalização, o serviço pede a conclusão failed à API e a
-publica com o recibo. Se essa autorização falhar, publica o failed sem
-`receipt`. A API aceita failed sem recibo enquanto a reserva não começou a
-finalizar (`022-P-02`). Depois do `start`, nenhum failed é publicado: a
+publica com o recibo. Se a resposta se perder, repete o pedido uma vez com a
+mesma concessão e, se preciso, consulta a reserva por uma aquisição: com a
+conclusão gravada, publica o failed com esse recibo; sem ela, publica o
+failed sem `receipt`. Com a concessão perdida, volta à aquisição em vez de
+publicar failed, porque outra instância pode estar gerando. A API aceita
+failed sem recibo só enquanto a reserva não começou a finalizar e não tem
+recibo (`022-P-02`). Depois do `start`, nenhum failed é publicado: a
 finalização registrada fica para a retomada da `0612-reservas`.
 
 **Pendência antes da ativação:** se failed não for confirmado na última
