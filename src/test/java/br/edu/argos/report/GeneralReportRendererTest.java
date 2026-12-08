@@ -34,6 +34,12 @@ class GeneralReportRendererTest {
     Files.write(output.resolve("general-report-synthetic.pdf"), pdf);
     try (var document = Loader.loadPDF(pdf)) {
       String text = new PDFTextStripper().getText(document);
+      assertParticipantRow(
+          text, "Ana Sintética 20260000001 04/12/2026 12:50:00 04/12/2026 14:50:00 1");
+      assertParticipantRow(
+          text, "Bruno Exemplo 20260000002 04/12/2026 12:51:00 04/12/2026 14:51:00 1");
+      assertParticipantRow(
+          text, "Carla Sem Alerta 20260000003 04/12/2026 12:52:00 04/12/2026 14:52:00 0");
       for (String expected :
           List.of(
               "Avaliação sintética de Programação",
@@ -49,6 +55,9 @@ class GeneralReportRendererTest {
               "04/12/2026 13:00:00",
               "04/12/2026 15:00:00",
               "UTC",
+              "3 participantes",
+              "2 alertas",
+              "1 captura disponível",
               "Captura indisponível")) {
         assertTrue(text.contains(expected), expected);
       }
@@ -63,6 +72,7 @@ class GeneralReportRendererTest {
         assertTrue(text.contains(alert.eventId().toString()));
       }
       assertTrue(text.indexOf("Programa Exemplo") < text.lastIndexOf("Bruno Exemplo"));
+      assertFalse(text.contains("Nenhum participante registrado"));
       assertFalse(text.contains("null"));
       int imageCount = 0;
       for (var page : document.getPages()) {
@@ -147,9 +157,18 @@ class GeneralReportRendererTest {
               original.reviewedBy(),
               original.evidence()));
     }
-    var data = new SessionReportData(fixture.session(), List.of(participant), alerts);
+    var data = new SessionReportData(fixture.session(), List.of(participant), alerts.reversed());
     var images = ReportFixture.images(data, ReportFixture.ROOT.resolve("evidence"));
     try (var document = Loader.loadPDF(renderer.render(data, images))) {
+      String fullText = new PDFTextStripper().getText(document);
+      assertParticipantRow(
+          fullText, "Ana Sintética 20260000001 04/12/2026 12:50:00 04/12/2026 14:50:00 6");
+      int previous = -1;
+      for (var alert : alerts) {
+        int position = fullText.indexOf(alert.eventId().toString());
+        assertTrue(position > previous, "Ordem de ocorrência: " + alert.eventId());
+        previous = position;
+      }
       int alertPages = 0;
       int captures = 0;
       var text = new PDFTextStripper();
@@ -248,6 +267,12 @@ class GeneralReportRendererTest {
       assertTrue(text.contains("Nenhum alerta registrado nesta sessão"));
       assertTrue(text.contains("Carla Sem Alerta"));
     }
+  }
+
+  private static void assertParticipantRow(String text, String expected) {
+    assertTrue(
+        text.lines().map(line -> line.strip().replaceAll("\\h+", " ")).anyMatch(expected::equals),
+        () -> "Linha de participante ausente: " + expected);
   }
 
   private static ReportAlert replaceIdentity(

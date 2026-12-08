@@ -234,4 +234,45 @@
       </plugin>
     </plugins>
   </build>
+
+  <profiles>
+    <profile>
+      <id>pit</id>
+      <properties>
+        <jacoco.skip>true</jacoco.skip>
+      </properties>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.pitest</groupId>
+            <artifactId>pitest-maven</artifactId>
+            <version>1.30.2</version>
+            <dependencies>
+              <dependency>
+                <groupId>org.pitest</groupId>
+                <artifactId>pitest-junit5-plugin</artifactId>
+                <version>1.2.3</version>
+              </dependency>
+            </dependencies>
+            <configuration>
+              <targetClasses>
+                <param>br.edu.argos.report.GeneralReportRenderer*</param>
+                <param>br.edu.argos.report.IndividualReportRenderer*</param>
+                <param>br.edu.argos.report.ReportFormatting*</param>
+              </targetClasses>
+              <targetTests>
+                <param>br.edu.argos.report.GeneralReportRendererTest</param>
+                <param>br.edu.argos.report.IndividualReportRendererTest</param>
+                <param>br.edu.argos.report.EvidenceImageTest</param>
+              </targetTests>
+              <outputFormats>
+                <param>HTML</param>
+                <param>XML</param>
+              </outputFormats>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
 </project>

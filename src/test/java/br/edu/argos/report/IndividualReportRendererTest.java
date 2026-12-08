@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import br.edu.argos.report.model.ParticipantReportData;
 import br.edu.argos.report.model.ParticipantReportData.TimelineEntry;
+import br.edu.argos.report.model.SessionReportData.ReportAlert;
 import br.edu.argos.report.model.SessionReportData.ReportParticipant;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
@@ -72,8 +73,10 @@ class IndividualReportRendererTest {
               "Editor Inicial",
               "Editor Após Troca",
               "Alerta · Programa aberto",
+              "1 alerta registrado",
+              "Encerrada",
               "Programa Exemplo",
-              "programa-exemplo.exe")) {
+              "Nome: programa-exemplo.exe")) {
         assertTrue(text.contains(expected), expected);
       }
       int previous = -1;
@@ -97,6 +100,7 @@ class IndividualReportRendererTest {
         assertFalse(text.contains(other.participationId().toString()));
       }
       assertFalse(text.contains(general.alerts().get(1).eventId().toString()));
+      assertFalse(text.contains("Nenhuma conexão registrada"));
       assertFalse(text.contains("null"));
       var alert = data.alerts().getFirst();
       int caption = text.indexOf("Captura do alerta");
@@ -127,6 +131,53 @@ class IndividualReportRendererTest {
             output.resolve("individual-report-page-" + (i + 1) + ".png").toFile());
       }
       assertEquals(1, imageCount);
+    }
+  }
+
+  @Test
+  void showsUnavailableCaptureOnTheAlertAndOmitsCaptionsOnCommonEvents() throws Exception {
+    var fixture = ReportFixture.individualData();
+    var alert = fixture.alerts().getFirst();
+    var alertWithoutEvidence =
+        new ReportAlert(
+            alert.eventId(),
+            alert.participantId(),
+            alert.participationId(),
+            alert.connectionId(),
+            alert.origin(),
+            alert.type(),
+            alert.blacklistItem(),
+            alert.occurredAt(),
+            alert.reviewedAt(),
+            alert.reviewedBy(),
+            null);
+    var event = fixture.timeline().get(1);
+    var eventWithoutEvidence =
+        new TimelineEntry(
+            event.eventId(),
+            event.origin(),
+            event.type(),
+            event.classification(),
+            event.blacklistItem(),
+            event.occurredAt(),
+            event.receivedAt(),
+            event.data(),
+            null);
+    var beforeAlert = fixture.timeline().getFirst();
+    var afterAlert = fixture.timeline().getLast();
+    var data =
+        new ParticipantReportData(
+            fixture.session(),
+            fixture.participant(),
+            List.of(alertWithoutEvidence),
+            List.of(beforeAlert, eventWithoutEvidence, afterAlert));
+
+    try (var document =
+        Loader.loadPDF(renderer.render(data.participant().participationId(), data, Map.of()))) {
+      var lines = new PDFTextStripper().getText(document).lines().map(String::strip).toList();
+      assertEventCaptureCaption(lines, beforeAlert, List.of());
+      assertEventCaptureCaption(lines, eventWithoutEvidence, List.of("Captura indisponível"));
+      assertEventCaptureCaption(lines, afterAlert, List.of());
     }
   }
 
@@ -247,6 +298,17 @@ class IndividualReportRendererTest {
     assertThrows(
         IllegalArgumentException.class,
         () -> renderer.render(data.participant().participationId(), data, Map.of()));
+  }
+
+  private static void assertEventCaptureCaption(
+      List<String> lines, TimelineEntry event, List<String> expectedCaption) {
+    String audit = "Evento: " + event.eventId() + " · " + event.type();
+    int auditLine = lines.indexOf(audit);
+    assertTrue(auditLine >= 0, audit);
+    int originLine = auditLine + 1 + expectedCaption.size();
+    assertTrue(originLine < lines.size(), audit);
+    assertEquals(expectedCaption, lines.subList(auditLine + 1, originLine), audit);
+    assertTrue(lines.get(originLine).startsWith("Origem: "), audit + " → " + lines.get(originLine));
   }
 
   private static Map<String, BufferedImage> images(ParticipantReportData data) throws Exception {
