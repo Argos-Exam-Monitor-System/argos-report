@@ -94,9 +94,11 @@ class ReportFlowTest {
   private static MeterRegistry meters;
   private final Map<String, Snapshot> beforeMetrics = new ConcurrentHashMap<>();
   private final Map<String, Long> storedCounts = new ConcurrentHashMap<>();
+  private final Map<String, Long> generatedCounts = new ConcurrentHashMap<>();
   private final Map<String, Long> failureCounts = new ConcurrentHashMap<>();
   private final Map<String, Long> storedBytes = new ConcurrentHashMap<>();
   private String metricArtifact;
+  private boolean resumedFinalization;
   private final String apiKey = UUID.randomUUID().toString();
   private final Map<String, Response> responses = new ConcurrentHashMap<>();
   private final List<HttpCall> calls = new CopyOnWriteArrayList<>();
@@ -468,6 +470,7 @@ class ReportFlowTest {
   @ValueSource(booleans = {false, true})
   void twoInstancesShareAuthorizedResultAndReceipt(boolean ca03) throws Exception {
     metricArtifact = ca03 ? "reservation-ca03" : "reservation-contention";
+    resumedFinalization = ca03;
     listener.stop();
     listener.destroy();
     var request = request("general", metricArtifact);
@@ -571,6 +574,7 @@ class ReportFlowTest {
                 .map(object -> object.versionId())
                 .toList());
         storedCounts.put(request.type(), 1L);
+        generatedCounts.put(request.type(), 1L);
         storedBytes.put(request.type(), (long) definitive.asByteArray().length);
 
         send(request);
@@ -685,6 +689,8 @@ class ReportFlowTest {
     assertEquals(pdf.storageKey(), ready.path("storage_key").asText());
     assertEquals(pdf.sha256(), ready.path("sha256").asText());
     assertEquals(pdf.pages(), ready.path("pages").asInt());
+    assertFalse(ready.has("size"));
+    assertFalse(ready.has("duration"));
     return headerReceipt(message);
   }
 
@@ -850,6 +856,7 @@ class ReportFlowTest {
   }
 
   private record Snapshot(
+      double generated,
       double stored,
       double failures,
       long successes,
@@ -859,6 +866,7 @@ class ReportFlowTest {
 
   private static Snapshot snapshot(String type) {
     return new Snapshot(
+        meters.get("argos.reports.generated").tag("type", type).counter().count(),
         meters.get("argos.reports.stored").tag("type", type).counter().count(),
         meters.get("argos.reports.processing.failures").tag("type", type).counter().count(),
         meters
@@ -887,14 +895,18 @@ class ReportFlowTest {
       var before = beforeMetrics.get(type);
       var after = snapshot(type);
       long successes = storedCounts.getOrDefault(type, 0L);
+      long generated = generatedCounts.getOrDefault(type, 0L);
+      long rendered = resumedFinalization && generated > 0 ? 0 : successes;
       long failures = failureCounts.getOrDefault(type, 0L);
+      assertEquals(generated, after.generated() - before.generated());
       assertEquals(successes, after.stored() - before.stored());
       assertEquals(failures, after.failures() - before.failures());
-      assertEquals(successes, after.successes() - before.successes());
+      assertEquals(rendered, after.successes() - before.successes());
       assertEquals(failures, after.failedDurations() - before.failedDurations());
       assertEquals(successes, after.sizes() - before.sizes());
       assertEquals(
           storedBytes.getOrDefault(type, 0L).doubleValue(), after.bytes() - before.bytes());
+      assertEquals(after.generated(), exposed(scrape, "argos_reports_generated_total", type, null));
       assertEquals(after.stored(), exposed(scrape, "argos_reports_stored_total", type, null));
       assertEquals(
           after.failures(), exposed(scrape, "argos_reports_processing_failures_total", type, null));
@@ -907,6 +919,14 @@ class ReportFlowTest {
       assertEquals(
           after.failedDurations(),
           exposed(scrape, "argos_reports_generation_seconds_count", type, "failure"));
+      for (String metric :
+          List.of(
+              "argos_reports_generation_seconds_bucket", "argos_reports_pdf_size_bytes_bucket")) {
+        assertTrue(
+            scrape
+                .lines()
+                .anyMatch(line -> line.startsWith(metric + "{") && line.contains("le=\"+Inf\"")));
+      }
       if (successes > 0) {
         assertTrue(exposed(scrape, "argos_reports_generation_seconds_sum", type, "success") > 0);
         assertTrue(exposed(scrape, "argos_reports_pdf_size_bytes_max", type, null) > 0);

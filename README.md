@@ -474,24 +474,24 @@ continua disponível usando o registro global Micrometer.
 
 | Nomes no Prometheus | Registro |
 | --- | --- |
-| `argos_reports_stored_total` | Incrementa após cada upload de PDF concluído |
-| `argos_reports_processing_failures_total` | Incrementa por tentativa do processador que lança exceção, inclusive circuito aberto |
-| `argos_reports_generation_seconds_count`, `_sum`, `_max` | Duração de cada tentativa: consulta T51, evidências, renderização e upload, até sucesso ou falha |
-| `argos_reports_pdf_size_bytes_count`, `_sum`, `_max` | Tamanho em bytes de cada PDF com upload concluído |
+| `argos_reports_generated_total` | PDF definitivo verificado e concluído pela primeira autorização `ready` da API de reserva. |
+| `argos_reports_stored_total` | Operação de armazenamento concluída. |
+| `argos_reports_processing_failures_total` | Falha de processamento, incluindo chamadas rejeitadas por circuito no fluxo de renderização. |
+| `argos_reports_generation_seconds_count`, `_sum`, `_max`, `_bucket` | Duração monotônica desde a consulta T51 até a renderização. O sucesso é observado após a autorização de `ready`. |
+| `argos_reports_pdf_size_bytes_count`, `_sum`, `_max`, `_bucket` | Bytes do PDF final verificado na primeira autorização de `ready`. |
 
-Todas usam somente `type=general|individual`; a duração acrescenta
-`outcome=success|failure`. Sem IDs, chaves, participantes, mensagens de erro
-ou credenciais nos rótulos. Os nomes Micrometer são argos.reports.stored,
-argos.reports.processing.failures, argos.reports.generation e
-argos.reports.pdf.size. Séries iniciam em zero para os dois tipos.
+Os rótulos são `type=general|individual` e, para duração, `outcome=success|failure`.
+As séries iniciam em zero. A reentrega de uma finalização já concluída republica
+o recibo e preserva os contadores. Se houver retomada com um PDF já materializado,
+o worker registra a nova conclusão e o tamanho sem criar uma observação de
+renderização. Uma interrupção antes da observação no processo pode deixar a
+contagem operacional abaixo do total persistido.
 
-Uma solicitação que falha nas três entregas soma três falhas e três amostras
-de duração. Publicação de processing/ready/failed, espera antes de nack e
-mensagens inválidas rejeitadas antes do processador não entram nessas métricas.
-Uma gravação concluída é contada mesmo se ready falhar depois; uma nova
-gravação na reentrega conta novamente. São operações, não relatórios únicos.
-Os máximos usam a janela do Micrometer; count/sum são acumulados no processo.
-Tamanho e duração continuam fora dos eventos RabbitMQ (`0312-Q10`).
+O caminho legado de teste do processador sem reserva conserva suas medições de
+armazenamento e de tentativa. Tamanho e duração ficam no Prometheus conforme a
+0312-Q10. Eventos RabbitMQ preservam a estrutura anterior. O console da aplicação
+usa o formato ECS do Spring Boot. O contrato de integração e os exemplos de
+consultas estão no argos-infra.
 
 ReportCircuitsTest verifica classificação, abertura/recuperação com relógio
 controlado, independência, GET/PUT, timeout e ausência de retry contra HTTP
