@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<jasperTemplate>
+  <style name="base" default="true" fontName="Outfit" fontSize="10.0" forecolor="#3A2716"/>
+  <style name="title" style="base" fontSize="26.0" bold="true"/>
+  <style name="section" style="base" fontSize="14.0" bold="true"/>
+  <style name="heading" style="base" fontSize="11.0" bold="true"/>
+  <style name="table" style="base" fontSize="9.5"/>
+  <style name="tableHeader" style="table" bold="true"/>
+  <style name="caption" style="base" fontSize="9.0" forecolor="#6E5438"/>
+  <style name="audit" style="caption" fontSize="7.5"/>
+  <style name="footer" style="caption" fontSize="8.0"/>
+</jasperTemplate>
