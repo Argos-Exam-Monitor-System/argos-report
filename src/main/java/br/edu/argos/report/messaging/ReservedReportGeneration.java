@@ -92,6 +92,7 @@ public final class ReservedReportGeneration {
       boolean existedBeforeReservation)
       throws Exception {
     Optional<ObjectVersion> existing = storage.head(key);
+    Long renderNanos = null;
     if (pending == null) {
       if (existedBeforeReservation && existing.isEmpty()) {
         throw new IOException("O PDF deixou de estar visível durante a aquisição");
@@ -103,9 +104,10 @@ public final class ReservedReportGeneration {
         lease.renew();
         publisher.publish(ReportStatus.processing(request.reportId()));
         var sample = metrics.start();
+        long renderStarted = System.nanoTime();
         try {
           bytes = renderer.render(request, lease::renew);
-          metrics.finished(request.type(), sample, true);
+          renderNanos = System.nanoTime() - renderStarted;
         } catch (Rejected | Unavailable | InterruptedException interrupted) {
           throw interrupted;
         } catch (Exception failure) {
@@ -153,8 +155,8 @@ public final class ReservedReportGeneration {
       }
       if (created.isPresent()) {
         definitive = created.get();
-        metrics.stored(request.type(), bytes.length);
         storage.verifyDefinitive(definitive);
+        metrics.stored(request.type());
       } else {
         definitive = storage.reconcile(pending.pdf());
       }
@@ -167,6 +169,7 @@ public final class ReservedReportGeneration {
         || !pending.pdf().equals(completion.pdf())) {
       throw new IOException("Recibo incompatível com a finalização");
     }
+    metrics.generated(request.type(), definitive.pdf().size(), renderNanos);
     return completion;
   }
 
