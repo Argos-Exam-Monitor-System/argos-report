@@ -602,6 +602,141 @@ class ReportFlowTest {
     }
   }
 
+  /** argos-report#13: MinIO parado no HEAD que antecede a reserva. */
+  @Test
+  void stoppedMinioBeforeReservationPublishesFailedWithoutReceiptOnLastDelivery() throws Exception {
+    metricArtifact = "reservation-minio-stopped";
+    listener.stop();
+    listener.destroy();
+    var request = request("general", metricArtifact);
+    String reservationKey = UUID.randomUUID().toString();
+    var apiFixture = new ReservationHttpFixture(JSON, reservationKey, request.reportId());
+    var reservationCalls = new AtomicInteger();
+    server.createContext(
+        apiFixture.path(),
+        exchange -> {
+          reservationCalls.incrementAndGet();
+          apiFixture.handle(exchange);
+        });
+    var settings =
+        new ReportApiConfiguration(
+            URI.create("http://127.0.0.1:" + server.getAddress().getPort()),
+            Duration.ofSeconds(3),
+            Duration.ofSeconds(10));
+    try (var api =
+            new ReportReservationClient(
+                settings, Map.of(ReportReservationClient.KEY_ENV, reservationKey));
+        var storage = ENV.stoppedStorage()) {
+      try {
+        byte[] original = send(request);
+        long sent = System.nanoTime();
+        listener = reserveListener(reportMq, api, storage);
+        var failed = receive(OUTPUT, 60);
+        var elapsed = Duration.ofNanos(System.nanoTime() - sent);
+        var payload = status(request, "failed", failed);
+        assertEquals("Não foi possível gerar o relatório.", payload.path("error").asText());
+        var headers = failed.getProps().getHeaders();
+        assertTrue(
+            headers == null || !headers.containsKey(RabbitStatusPublisher.RECEIPT_HEADER),
+            "failed sem reserva não leva receipt (022-P-02)");
+        assertTrue(
+            elapsed.compareTo(Duration.ofSeconds(20)) >= 0,
+            "failed só na terceira entrega, depois das esperas de 5 s e 15 s: " + elapsed);
+        var dead = receive(INPUT + ".dlq", 10);
+        assertArrayEquals(original, dead.getBody());
+        var deaths = (List<?>) dead.getProps().getHeaders().get("x-death");
+        assertEquals("delivery_limit", ((Map<?, ?>) deaths.getFirst()).get("reason").toString());
+        listener.stop();
+        assertEquals(0, reservationCalls.get(), "Sem HEAD no MinIO, a reserva não é pedida");
+        assertNoGenerationOrPendingMessage();
+        assertNull(observer.basicGet(INPUT + ".dlq", true));
+        Files.createDirectories(Path.of("target/flow"));
+        Files.writeString(
+            Path.of("target/flow/minio-stopped-before-reservation.txt"),
+            "report_id="
+                + request.reportId()
+                + "\nstatuses=failed\nreceipt=false\nreservation.calls=0\n"
+                + "failed.after.ms="
+                + elapsed.toMillis()
+                + "\ndlq.reason=delivery_limit\n");
+      } finally {
+        listener.stop();
+      }
+    }
+  }
+
+  /**
+   * argos-report#13: MinIO parado logo depois da concessão, na última entrega. Antes de a
+   * finalização começar, a API autoriza o {@code failed} e ele sai com o recibo (022-P-02).
+   */
+  @Test
+  void stoppedMinioAfterGrantPublishesAuthorizedFailedOnLastDelivery() throws Exception {
+    metricArtifact = "reservation-minio-stopped-after-grant";
+    listener.stop();
+    listener.destroy();
+    var request = request("general", metricArtifact);
+    String reservationKey = UUID.randomUUID().toString();
+    var apiFixture = new ReservationHttpFixture(JSON, reservationKey, request.reportId());
+    var actions = new CopyOnWriteArrayList<String>();
+    try (var relay = new TcpRelay(ENV.minioEndpoint())) {
+      server.createContext(
+          apiFixture.path(),
+          exchange -> {
+            String action =
+                exchange.getRequestURI().getPath().substring(apiFixture.path().length());
+            actions.add(action);
+            if ("acquire".equals(action)) {
+              // O HEAD anterior à reserva já passou; o próximo acesso ao MinIO é recusado.
+              relay.stop();
+            }
+            apiFixture.handle(exchange);
+          });
+      var settings =
+          new ReportApiConfiguration(
+              URI.create("http://127.0.0.1:" + server.getAddress().getPort()),
+              Duration.ofSeconds(3),
+              Duration.ofSeconds(10));
+      try (var api =
+              new ReportReservationClient(
+                  settings, Map.of(ReportReservationClient.KEY_ENV, reservationKey));
+          var storage = ENV.reservedStorageAt(relay.endpoint())) {
+        try {
+          byte[] original = send(request);
+          requeueFromBroker(2);
+          listener = reserveListener(reportMq, api, storage);
+          var failed = receive(OUTPUT, 30);
+          var payload = status(request, "failed", failed);
+          assertEquals("Não foi possível gerar o relatório.", payload.path("error").asText());
+          assertEquals(
+              apiFixture.completion().receipt().toString(),
+              headerReceipt(failed),
+              "failed autorizado leva o recibo da conclusão");
+          var dead = receive(INPUT + ".dlq", 10);
+          assertArrayEquals(original, dead.getBody());
+          var deaths = (List<?>) dead.getProps().getHeaders().get("x-death");
+          assertEquals("delivery_limit", ((Map<?, ?>) deaths.getFirst()).get("reason").toString());
+          listener.stop();
+          assertEquals("acquire", actions.getFirst());
+          assertTrue(actions.contains("failed"));
+          assertFalse(actions.contains("finalization"), "A finalização não começou");
+          assertEquals(1, apiFixture.failed.get());
+          assertEquals(0, apiFixture.staged.get());
+          assertNoGenerationOrPendingMessage();
+          assertNull(observer.basicGet(INPUT + ".dlq", true));
+          assertNoPdf(request);
+          Files.createDirectories(Path.of("target/flow"));
+          Files.writeString(
+              Path.of("target/flow/minio-stopped-after-grant.txt"),
+              "statuses=failed\nreceipt=true\nreservation.actions="
+                  + String.join(",", actions)
+                  + "\ndlq.reason=delivery_limit\n");
+        } finally {
+          listener.stop();
+        }
+      }
+    }
+  }
+
   @Test
   void redeliveryReusesAuthorizedFailedReceipt() throws Exception {
     metricArtifact = "reservation-failed-receipt";

@@ -56,6 +56,10 @@ final class ReservationHttpFixture implements HttpHandler {
     return pending;
   }
 
+  synchronized Completion completion() {
+    return completion;
+  }
+
   synchronized Duration occupiedWait() {
     return Duration.ofNanos(nextAcquireAt - occupiedAt);
   }
