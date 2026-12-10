@@ -2,20 +2,26 @@ package br.edu.argos.report;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import br.edu.argos.report.model.SessionReportData;
 import br.edu.argos.report.model.SessionReportData.ReportAlert;
+import br.edu.argos.report.model.SessionReportData.ReportEvidence;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import javax.imageio.ImageIO;
 import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
+import org.apache.pdfbox.pdmodel.interactive.annotation.PDAnnotationLink;
 import org.apache.pdfbox.rendering.PDFRenderer;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.junit.jupiter.api.Test;
@@ -34,46 +40,75 @@ class GeneralReportRendererTest {
     Files.write(output.resolve("general-report-synthetic.pdf"), pdf);
     try (var document = Loader.loadPDF(pdf)) {
       String text = new PDFTextStripper().getText(document);
-      assertParticipantRow(
-          text, "Ana Sintética 20260000001 04/12/2026 12:50:00 04/12/2026 14:50:00 1");
-      assertParticipantRow(
-          text, "Bruno Exemplo 20260000002 04/12/2026 12:51:00 04/12/2026 14:51:00 1");
-      assertParticipantRow(
-          text, "Carla Sem Alerta 20260000003 04/12/2026 12:52:00 04/12/2026 14:52:00 0");
+      String flat = PdfReading.normalized(text);
+      assertParticipantRow(text, "Ana Sintética 20260000001 12:50:00 14:50:00 1");
+      assertParticipantRow(text, "Bruno Exemplo 20260000002 12:51:00 14:51:00 1");
+      assertParticipantRow(text, "Carla Sem Alerta 20260000003 12:52:00 14:52:00 0");
       for (String expected :
           List.of(
+              "RELATÓRIO GERAL DA SESSÃO",
               "Avaliação sintética de Programação",
               "INF3A",
               "Professora Exemplo",
-              "Ana Sintética",
-              "Bruno Exemplo",
-              "Carla Sem Alerta",
-              "Relatório geral da sessão",
-              "Programa Exemplo",
-              "Programa aberto",
-              "Troca de janela em foco",
-              "04/12/2026 13:00:00",
-              "04/12/2026 15:00:00",
-              "UTC",
+              "04/12/2026",
+              "13:00:00 – 15:00:00",
+              "No horário-limite",
               "3 participantes",
+              "2 participantes com alerta",
               "2 alertas",
               "1 captura disponível",
-              "Captura indisponível")) {
-        assertTrue(text.contains(expected), expected);
+              "Programa aberto",
+              "Item associado: Programa Exemplo",
+              "Troca de janela em foco",
+              "Captura indisponível",
+              "Matrícula 20260000001 · 1 alerta",
+              "Horários em UTC",
+              "Página 1 de 2",
+              "Página 2 de 2")) {
+        assertTrue(flat.contains(expected), expected);
       }
+
+      String body = PdfReading.body(document);
+      assertFalse(PdfReading.UUID.matcher(body).find(), "Identificadores ficam no apêndice");
+      assertFalse(body.contains("process_started"), "Tipo técnico fica no apêndice");
+      assertFalse(body.contains("window_focus_changed"), "Tipo técnico fica no apêndice");
+      assertFalse(body.contains("04/12/2026 13:01:00"), "Data da sessão aparece uma vez");
+      assertTrue(body.indexOf("Programa aberto") < body.lastIndexOf("Bruno Exemplo"));
+
+      String appendix = PdfReading.normalized(PdfReading.appendix(document));
+      assertTrue(appendix.contains("SESSÃO " + data.session().id()));
       for (var participant : data.participants()) {
-        assertTrue(text.contains(participant.registration()));
-        String minute = participant.joinedAt().toString().substring(11, 19);
-        assertTrue(text.contains(minute), minute);
-        assertTrue(text.contains(participant.leftAt().toString().substring(11, 19)));
+        assertTrue(
+            appendix.contains(
+                participant.name()
+                    + " "
+                    + participant.registration()
+                    + " "
+                    + participant.participationId()),
+            participant.name());
       }
-      for (var alert : data.alerts()) {
-        assertTrue(text.contains(alert.participationId().toString()));
-        assertTrue(text.contains(alert.eventId().toString()));
-      }
-      assertTrue(text.indexOf("Programa Exemplo") < text.lastIndexOf("Bruno Exemplo"));
+      var references = PdfReading.references(document);
+      assertEquals(List.of("#1", "#2"), List.copyOf(references.keySet()));
+      var ana = data.alerts().getFirst();
+      var bruno = data.alerts().get(1);
+      assertReference(references.get("#1"), "20260000001", "13:01:00", "process_started");
+      assertReference(references.get("#1"), ana.eventId(), ana.evidence().evidenceId());
+      assertReference(references.get("#2"), "20260000002", "13:02:00", "window_focus_changed");
+      assertReference(references.get("#2"), bruno.eventId());
+      assertFalse(references.get("#2").contains("Captura"), "Alerta sem evidência");
+
+      assertEquals(
+          List.of(
+              "Participantes",
+              "Alertas",
+              "  Ana Sintética",
+              "  Bruno Exemplo",
+              PdfReading.APPENDIX),
+          PdfReading.outline(document));
+      assertEquals(2, links(document.getPage(0)), "Cada #n leva ao apêndice");
       assertFalse(text.contains("Nenhum participante registrado"));
       assertFalse(text.contains("null"));
+
       int imageCount = 0;
       for (var page : document.getPages()) {
         assertEquals(595, page.getMediaBox().getWidth(), 1);
@@ -141,11 +176,11 @@ class GeneralReportRendererTest {
     var fixture = ReportFixture.data();
     var original = fixture.alerts().getFirst();
     var participant = fixture.participants().getFirst();
-    var alerts = new java.util.ArrayList<SessionReportData.ReportAlert>();
+    var alerts = new ArrayList<ReportAlert>();
     for (int index = 0; index < 6; index++) {
       alerts.add(
-          new SessionReportData.ReportAlert(
-              java.util.UUID.randomUUID(),
+          new ReportAlert(
+              UUID.randomUUID(),
               original.participantId(),
               original.participationId(),
               original.connectionId(),
@@ -161,38 +196,137 @@ class GeneralReportRendererTest {
     var images = ReportFixture.images(data, ReportFixture.ROOT.resolve("evidence"));
     try (var document = Loader.loadPDF(renderer.render(data, images))) {
       String fullText = new PDFTextStripper().getText(document);
-      assertParticipantRow(
-          fullText, "Ana Sintética 20260000001 04/12/2026 12:50:00 04/12/2026 14:50:00 6");
-      int previous = -1;
-      for (var alert : alerts) {
-        int position = fullText.indexOf(alert.eventId().toString());
-        assertTrue(position > previous, "Ordem de ocorrência: " + alert.eventId());
-        previous = position;
+      assertParticipantRow(fullText, "Ana Sintética 20260000001 12:50:00 14:50:00 6");
+      var references = PdfReading.references(document);
+      for (int index = 0; index < alerts.size(); index++) {
+        assertReference(references.get("#" + (index + 1)), alerts.get(index).eventId());
       }
       int alertPages = 0;
       int captures = 0;
-      var text = new PDFTextStripper();
-      for (int page = 1; page <= document.getNumberOfPages(); page++) {
-        text.setStartPage(page);
-        text.setEndPage(page);
-        String content = text.getText(document);
-        if (!content.contains("Alertas e evidências")) {
+      for (int page = 1; page < PdfReading.appendixPage(document); page++) {
+        String content = PdfReading.pages(document, page, page);
+        if (!content.contains("Alertas por participante")) {
           continue;
         }
         assertTrue(content.contains(participant.registration()));
         assertTrue(content.contains(participant.name()));
-        for (var name : document.getPage(page - 1).getResources().getXObjectNames()) {
-          if (document.getPage(page - 1).getResources().getXObject(name)
-                  instanceof PDImageXObject image
-              && ReportFixture.isCapture(image)) {
-            captures++;
-          }
-        }
-        assertTrue(content.contains("Captura do alerta"), "A seção tem de acompanhar uma captura");
+        int onPage = captures(document.getPage(page - 1));
+        assertTrue(onPage > 0, "A seção tem de acompanhar uma captura");
+        captures += onPage;
         alertPages++;
       }
       assertTrue(alertPages > 1);
       assertEquals(6, captures);
+    }
+  }
+
+  @Test
+  void showsTheDateOnlyForTimesOutsideTheSessionDay() throws Exception {
+    var fixture = ReportFixture.data();
+    var ana = fixture.alerts().getFirst();
+    var bruno = fixture.alerts().get(1);
+    var alerts =
+        List.of(
+            withTimes(ana, Instant.parse("2026-12-04T14:30:00Z"), null),
+            withTimes(
+                bruno,
+                Instant.parse("2026-12-04T14:31:00Z"),
+                Instant.parse("2026-12-05T10:00:00Z")));
+    var data = new SessionReportData(fixture.session(), fixture.participants(), alerts);
+    var images = ReportFixture.images(data, ReportFixture.ROOT.resolve("evidence"));
+    try (var document = Loader.loadPDF(renderer.render(data, images))) {
+      String body = PdfReading.normalized(PdfReading.body(document));
+      assertTrue(body.contains("14:30:00"), body);
+      assertTrue(body.contains("Analisado em 05/12/2026 10:00:00"), body);
+      assertFalse(body.contains("04/12/2026 14:30:00"), body);
+    }
+    var sameDay =
+        new SessionReportData(
+            fixture.session(),
+            fixture.participants(),
+            List.of(withTimes(ana, ana.occurredAt(), Instant.parse("2026-12-04T15:30:00Z"))));
+    var sameDayImages = ReportFixture.images(sameDay, ReportFixture.ROOT.resolve("evidence"));
+    try (var document = Loader.loadPDF(renderer.render(sameDay, sameDayImages))) {
+      assertTrue(PdfReading.body(document).contains("Analisado às 15:30:00"));
+    }
+  }
+
+  @Test
+  void explainsEachMissingOrLateCaptureOnItsAlert() throws Exception {
+    var fixture = ReportFixture.data();
+    var original = fixture.alerts().getFirst();
+    var received = original.evidence();
+    var statuses = List.of("received_late", "pending", "inconsistent", "not_received");
+    var alerts = new ArrayList<ReportAlert>();
+    for (int index = 0; index < statuses.size(); index++) {
+      var evidence =
+          new ReportEvidence(
+              UUID.fromString("60000000-0000-4000-8000-00000000010" + index),
+              received.storageKey(),
+              received.sha256(),
+              statuses.get(index));
+      alerts.add(
+          new ReportAlert(
+              UUID.fromString("70000000-0000-4000-8000-00000000010" + index),
+              original.participantId(),
+              original.participationId(),
+              original.connectionId(),
+              original.origin(),
+              original.type(),
+              original.blacklistItem(),
+              original.occurredAt().plusSeconds(index),
+              null,
+              null,
+              evidence));
+    }
+    var data = new SessionReportData(fixture.session(), fixture.participants(), alerts);
+    var images = ReportFixture.images(data, ReportFixture.ROOT.resolve("evidence"));
+    try (var document = Loader.loadPDF(renderer.render(data, images))) {
+      String body = PdfReading.body(document);
+      var notes =
+          body.lines().map(String::strip).filter(line -> line.startsWith("Captura")).toList();
+      assertEquals(
+          List.of(
+              "Captura recebida com atraso",
+              "Captura indisponível · recebimento pendente",
+              "Captura indisponível · arquivo inconsistente",
+              "Captura indisponível · não recebida"),
+          notes);
+      assertTrue(PdfReading.normalized(body).contains("1 captura disponível"));
+      int captures = 0;
+      for (var page : document.getPages()) {
+        captures += captures(page);
+      }
+      assertEquals(1, captures, "Só a captura recebida com atraso entra no PDF");
+    }
+  }
+
+  @Test
+  void saysServerAlertsHaveNoCaptureInsteadOfUnavailable() throws Exception {
+    var fixture = ReportFixture.data();
+    var client = fixture.alerts().get(1);
+    var server =
+        new ReportAlert(
+            UUID.fromString("70000000-0000-4000-8000-000000000201"),
+            client.participantId(),
+            client.participationId(),
+            client.connectionId(),
+            "server",
+            "simultaneous_connection",
+            null,
+            client.occurredAt().plusSeconds(30),
+            null,
+            null,
+            null);
+    var data =
+        new SessionReportData(fixture.session(), fixture.participants(), List.of(client, server));
+    try (var document = Loader.loadPDF(renderer.render(data, Map.of()))) {
+      String body = PdfReading.body(document);
+      int serverLabel = body.indexOf("Conexão simultânea em dois computadores");
+      assertTrue(serverLabel > 0, body);
+      assertTrue(body.indexOf("Detectado pelo servidor, sem captura") > serverLabel, body);
+      assertEquals(1, body.split("Captura indisponível", -1).length - 1, "Só o alerta do cliente");
+      assertTrue(body.indexOf("Captura indisponível") < serverLabel, body);
     }
   }
 
@@ -266,6 +400,9 @@ class GeneralReportRendererTest {
       String text = new PDFTextStripper().getText(document);
       assertTrue(text.contains("Nenhum alerta registrado nesta sessão"));
       assertTrue(text.contains("Carla Sem Alerta"));
+      assertTrue(PdfReading.normalized(text).contains("0 participantes com alerta"));
+      assertTrue(PdfReading.references(document).isEmpty());
+      assertFalse(PdfReading.appendix(document).contains("REF."), "Sem tabela de alertas vazia");
     }
   }
 
@@ -273,6 +410,46 @@ class GeneralReportRendererTest {
     assertTrue(
         text.lines().map(line -> line.strip().replaceAll("\\h+", " ")).anyMatch(expected::equals),
         () -> "Linha de participante ausente: " + expected);
+  }
+
+  private static void assertReference(String row, Object... expected) {
+    assertNotNull(row, "Referência ausente");
+    for (var value : expected) {
+      assertTrue(row.contains(value.toString()), () -> value + " ausente em " + row);
+    }
+  }
+
+  private static int captures(PDPage page) throws IOException {
+    int count = 0;
+    for (var name : page.getResources().getXObjectNames()) {
+      if (page.getResources().getXObject(name) instanceof PDImageXObject image
+          && ReportFixture.isCapture(image)) {
+        count++;
+      }
+    }
+    return count;
+  }
+
+  private static int links(PDPage page) throws IOException {
+    return (int)
+        page.getAnnotations().stream()
+            .filter(annotation -> annotation instanceof PDAnnotationLink)
+            .count();
+  }
+
+  private static ReportAlert withTimes(ReportAlert alert, Instant occurredAt, Instant reviewedAt) {
+    return new ReportAlert(
+        alert.eventId(),
+        alert.participantId(),
+        alert.participationId(),
+        alert.connectionId(),
+        alert.origin(),
+        alert.type(),
+        alert.blacklistItem(),
+        occurredAt,
+        reviewedAt,
+        alert.reviewedBy(),
+        alert.evidence());
   }
 
   private static ReportAlert replaceIdentity(
