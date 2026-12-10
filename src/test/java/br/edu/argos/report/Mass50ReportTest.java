@@ -20,6 +20,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.MatchResult;
+import java.util.regex.Pattern;
 import javax.imageio.ImageIO;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.contentstream.PDFGraphicsStreamEngine;
@@ -35,6 +37,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class Mass50ReportTest {
+  private static final Pattern REFERENCE = Pattern.compile("#\\d+");
   private static Mass50Fixture.Bundle bundle;
 
   @BeforeAll
@@ -196,7 +199,10 @@ class Mass50ReportTest {
       for (var computer : representative.participant().computers()) {
         assertTrue(personalText.contains(computer.hostname()));
       }
-      assertTrue(text.contains("80 capturas disponíveis"));
+      assertTrue(PdfReading.normalized(text).contains("80 capturas disponíveis"));
+      assertTrue(PdfReading.normalized(text).contains("40 participantes com alerta"));
+      assertFalse(PdfReading.UUID.matcher(PdfReading.body(document)).find());
+      assertFalse(PdfReading.UUID.matcher(PdfReading.body(personal)).find());
       assertFalse(text.contains("null"));
       assertFalse(personalText.contains("null"));
       assertEquals(80, verifyImages(document, bundle.manifest().evidence(), true));
@@ -232,15 +238,15 @@ class Mass50ReportTest {
         pages.setStartPage(i);
         pages.setEndPage(i);
         String content = pages.getText(document);
-        if (content.contains("Participante Matrícula") || content.contains("Entrada (UTC)")) {
+        if (content.contains("Participantes") && content.contains("ENTRADA")) {
           participantPages++;
-          assertTrue(content.contains("Matrícula"));
-          assertTrue(content.contains("Saída (UTC)"));
+          assertTrue(content.contains("MATRÍCULA"));
+          assertTrue(content.contains("SAÍDA"));
           assertTrue(content.contains("20500000"), "A tabela precisa acompanhar o cabeçalho");
         }
-        if (content.contains("Alertas e evidências")) {
+        if (content.contains("Alertas por participante")) {
           assertTrue(content.contains("Item associado:"));
-          assertTrue(content.contains("Captura do alerta"));
+          assertTrue(content.contains("Matrícula 20500000"), "Participante repetido na página");
         }
       }
       assertTrue(participantPages > 1);
@@ -266,6 +272,14 @@ class Mass50ReportTest {
       var source = ImageIO.read(Mass50Fixture.ROOT.resolve(entry.file()).toFile());
       assertEquals(null, byMarker.put(marker(source), entry), "Marcador deve ser exclusivo");
     }
+    // A imagem fica sob o título do seu alerta, que traz o número #n; a linha #n do apêndice
+    // traz os IDs do evento e da captura e, no geral, a matrícula da participação.
+    var references = PdfReading.references(document);
+    var appendix = PdfReading.normalized(PdfReading.appendix(document));
+    var registrations = new HashMap<UUID, String>();
+    for (var participant : bundle.general().participants()) {
+      registrations.put(participant.participationId(), participant.registration());
+    }
     var seen = new HashSet<UUID>();
     for (var page : document.getPages()) {
       var positions = new ImagePositions(page);
@@ -277,13 +291,19 @@ class Mass50ReportTest {
         assertTrue(difference(source, positioned.image()) < 6.0, "Conteúdo da captura divergiu");
         assertTrue(seen.add(entry.evidenceId()), "Imagem repetida indevidamente");
         var text = new PDFTextStripperByArea();
-        text.addRegion("caption", new Rectangle2D.Double(35, positioned.top() - 125, 525, 125));
+        text.addRegion("caption", new Rectangle2D.Double(35, positioned.top() - 70, 525, 70));
         text.extractRegions(page);
         String caption = text.getTextForRegion("caption");
-        assertTrue(caption.contains(entry.evidenceId().toString()), caption);
-        assertTrue(caption.contains(entry.eventId().toString()), caption);
+        var numbers = REFERENCE.matcher(caption).results().map(MatchResult::group).toList();
+        assertFalse(numbers.isEmpty(), caption);
+        String row = references.get(numbers.getLast());
+        assertNotNull(row, caption);
+        assertTrue(row.contains(entry.evidenceId().toString()), row);
+        assertTrue(row.contains(entry.eventId().toString()), row);
         if (general) {
-          assertTrue(caption.contains(entry.participationId().toString()), caption);
+          String registration = registrations.get(entry.participationId());
+          assertTrue(row.contains(registration), row);
+          assertTrue(appendix.contains(registration + " " + entry.participationId()), registration);
         }
       }
     }
