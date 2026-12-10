@@ -59,7 +59,14 @@ captura. Os dados, os contratos e as validações dos renderizadores não mudam.
 
 - `.\mvnw.cmd -B -ntp test "-Dtest=GeneralReportRendererTest,IndividualReportRendererTest,Mass50ReportTest,EvidenceImageTest"`: 25 testes, sem falhas.
 - `.\mvnw.cmd -B -ntp clean verify`: código `0` em 5 min 13 s. Surefire com 118 testes, sem falhas, erros ou ignorados; Spotless com 52 arquivos limpos; Checkstyle com zero violações; JaCoCo analisou 50 classes; os dois `.jrxml` compilaram no build. Executado numa cópia da árvore de trabalho sem `target/` e sem `.env`, porque o JAR em `target/` estava em uso pelo Report local na porta 8083, que não foi parado.
+- Depois de `3b9829d` (alerta do servidor sem captura), `.\mvnw.cmd -B -ntp clean verify`: código `0` em 4 min 46 s. Surefire com 119 testes, sem falhas, erros ou ignorados; Spotless com 52 arquivos limpos; Checkstyle com zero violações; JaCoCo analisou 50 classes. Mesma cópia da árvore de trabalho, pelo mesmo motivo.
 - PIT (T41) não foi reexecutado.
+
+### Fluxo integrado — 10/12/2026
+
+A stack local (`iniciar.sh`: infra no Docker, backend em 8080, Report em 8083 com o JAR desta branch e dashboard em 5173) recebeu uma sessão sintética encerrada, gravada direto no Postgres e no MinIO: 10 participantes, 12 alertas com itens diferentes do preset do sistema "Prova sem IA e sem comunicação" (sites, programas e extensões), 10 capturas JPEG com SHA-256 conferido, uma captura recebida com atraso, uma não recebida e um alerta do servidor (`participant_disconnected`). Os alertas não passaram pelo cliente.
+
+Pela dashboard, o professor pediu o geral e o individual de uma participação. Os dois chegaram a `pronto` (geral com 7 páginas, individual com 3), sem WARN nem ERROR no log do Report. Os PDFs baixados do bucket `argos-relatorios` têm o SHA-256 registrado em `relatorios`. A inspeção das páginas conferiu indicadores, tabela, itens associados, capturas vindas do MinIO, análise do professor, notas de captura, "Detectado pelo servidor, sem captura" e o apêndice com #1 a #12. A sessão sintética, os registros ligados a ela e os objetos no MinIO foram apagados depois do teste.
 
 ### Inspeção visual
 
@@ -67,4 +74,5 @@ PDFBox renderizou a 90 e a 110 dpi o geral e o individual sintéticos, o geral v
 
 ### Limitações
 
-- A geração não foi exercida pelo fluxo integrado (dashboard → API → RabbitMQ → Report) com o JAR novo.
+- No fluxo integrado, a massa foi gravada direto no banco: a detecção dos itens da blacklist pelo cliente e a classificação pela API não foram exercidas.
+- O fuso de exibição continua pendente de decisão da equipe.
