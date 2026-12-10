@@ -156,9 +156,12 @@ final class ReportFormatting {
   }
 
   /** Observação sobre a captura; nula quando a imagem está no PDF sem ressalvas. */
-  static String captureNote(ReportEvidence evidence) {
+  static String captureNote(ReportEvidence evidence, String origin) {
     if (evidence == null) {
-      return "Captura indisponível";
+      // Eventos gerados pela API não têm print: quem captura a tela é o cliente.
+      return "server".equals(origin)
+          ? "Detectado pelo servidor, sem captura"
+          : "Captura indisponível";
     }
     return switch (evidence.status()) {
       case "received" -> null;

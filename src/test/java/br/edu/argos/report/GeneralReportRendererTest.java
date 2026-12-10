@@ -302,6 +302,35 @@ class GeneralReportRendererTest {
   }
 
   @Test
+  void saysServerAlertsHaveNoCaptureInsteadOfUnavailable() throws Exception {
+    var fixture = ReportFixture.data();
+    var client = fixture.alerts().get(1);
+    var server =
+        new ReportAlert(
+            UUID.fromString("70000000-0000-4000-8000-000000000201"),
+            client.participantId(),
+            client.participationId(),
+            client.connectionId(),
+            "server",
+            "simultaneous_connection",
+            null,
+            client.occurredAt().plusSeconds(30),
+            null,
+            null,
+            null);
+    var data =
+        new SessionReportData(fixture.session(), fixture.participants(), List.of(client, server));
+    try (var document = Loader.loadPDF(renderer.render(data, Map.of()))) {
+      String body = PdfReading.body(document);
+      int serverLabel = body.indexOf("Conexão simultânea em dois computadores");
+      assertTrue(serverLabel > 0, body);
+      assertTrue(body.indexOf("Detectado pelo servidor, sem captura") > serverLabel, body);
+      assertEquals(1, body.split("Captura indisponível", -1).length - 1, "Só o alerta do cliente");
+      assertTrue(body.indexOf("Captura indisponível") < serverLabel, body);
+    }
+  }
+
+  @Test
   void rejectsUnknownParticipation() throws Exception {
     var data = ReportFixture.data();
     var images = ReportFixture.images(data, ReportFixture.ROOT.resolve("evidence"));

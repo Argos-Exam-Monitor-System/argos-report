@@ -106,7 +106,7 @@ public final class GeneralReportRenderer {
             ReportFormatting.lines(
                 ReportFormatting.item(alert.blacklistItem()),
                 ReportFormatting.reviewed(alert.reviewedAt(), day)));
-        row.put("note", ReportFormatting.captureNote(evidence));
+        row.put("note", ReportFormatting.captureNote(evidence, alert.origin()));
         row.put("image", ReportFormatting.capture(image));
         row.put("ref", "#" + reference);
         row.put("refAnchor", "ref-" + reference);

@@ -119,7 +119,11 @@ public final class IndividualReportRenderer {
               ReportFormatting.item(event.blacklistItem()),
               observedData(event.data(), hostnames),
               alert == null ? null : ReportFormatting.reviewed(alert.reviewedAt(), day)));
-      row.put("note", isAlert || evidence != null ? ReportFormatting.captureNote(evidence) : null);
+      row.put(
+          "note",
+          isAlert || evidence != null
+              ? ReportFormatting.captureNote(evidence, event.origin())
+              : null);
       row.put("image", ReportFormatting.capture(image));
       row.put("ref", "#" + reference);
       row.put("refAnchor", "ref-" + reference);

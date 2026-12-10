@@ -33,7 +33,7 @@ captura. Os dados, os contratos e as validações dos renderizadores não mudam.
 ## Pendente
 
 - **Fuso de exibição.** A dashboard mostra o horário local do navegador e o PDF mostra UTC. Não há decisão no `docs/project` sobre o fuso dos relatórios; a troca para um fuso local depende de decisão da equipe e fica fora desta revisão.
-- **Alerta do servidor sem captura.** Alertas gerados pela API, como `simultaneous_connection`, nunca têm captura, mas mostram "Captura indisponível", como antes desta revisão. Proposta em aberto: "Detectado pelo servidor, sem captura".
+- ~~Alerta do servidor sem captura~~: resolvido; alertas com `origin = server` e sem evidência mostram "Detectado pelo servidor, sem captura".
 
 ## Limites
 
