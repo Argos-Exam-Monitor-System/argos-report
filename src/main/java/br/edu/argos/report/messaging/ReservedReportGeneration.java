@@ -239,6 +239,7 @@ public final class ReservedReportGeneration {
       boolean existedBeforeReservation)
       throws Exception {
     Optional<ObjectVersion> existing;
+    Long renderNanos = null;
     Finalization pending = resumed;
     if (pending == null) {
       Temporary staged;
@@ -247,10 +248,14 @@ public final class ReservedReportGeneration {
         if (existedBeforeReservation && existing.isEmpty()) {
           throw new IOException("O PDF deixou de estar visível durante a aquisição");
         }
-        byte[] bytes =
-            existing.isPresent()
-                ? storage.verifyDefinitive(existing.get())
-                : render(request, publisher, lease);
+        byte[] bytes;
+        if (existing.isPresent()) {
+          bytes = storage.verifyDefinitive(existing.get());
+        } else {
+          Rendered rendered = render(request, publisher, lease);
+          bytes = rendered.bytes();
+          renderNanos = rendered.nanos();
+        }
         lease.renew();
         staged = storage.stage(request.reportId(), key, bytes);
         pending =
@@ -289,8 +294,8 @@ public final class ReservedReportGeneration {
       }
       if (created.isPresent()) {
         definitive = created.get();
-        metrics.stored(request.type(), bytes.length);
         storage.verifyDefinitive(definitive);
+        metrics.stored(request.type());
       } else {
         definitive = storage.reconcile(pending.pdf());
       }
@@ -303,19 +308,23 @@ public final class ReservedReportGeneration {
         || !pending.pdf().equals(completion.pdf())) {
       throw new IOException("Recibo incompatível com a finalização");
     }
+    metrics.generated(request.type(), definitive.pdf().size(), renderNanos);
     return publish(request, completion, count, publisher);
   }
 
-  /** Gera o PDF com o Jasper; a falha segue para {@link #failBeforeFinalization}. */
-  private byte[] render(ReportRequest request, StatusPublisher publisher, ReportLease lease)
+  /**
+   * Gera o PDF com o Jasper; a falha segue para {@link #failBeforeFinalization}. A duração do
+   * sucesso só é registrada depois da autorização {@code ready} ({@link ReportMetrics#generated}).
+   */
+  private Rendered render(ReportRequest request, StatusPublisher publisher, ReportLease lease)
       throws Exception {
     lease.renew();
     publisher.publish(ReportStatus.processing(request.reportId()));
     var sample = metrics.start();
+    long started = System.nanoTime();
     try {
       byte[] bytes = renderer.render(request, lease::renew);
-      metrics.finished(request.type(), sample, true);
-      return bytes;
+      return new Rendered(bytes, System.nanoTime() - started);
     } catch (Rejected | Unavailable | InterruptedException interrupted) {
       throw interrupted;
     } catch (Exception failure) {
@@ -324,6 +333,9 @@ public final class ReservedReportGeneration {
       throw failure;
     }
   }
+
+  /** PDF gerado e o tempo do Jasper, da consulta T51 até o fim da renderização. */
+  private record Rendered(byte[] bytes, long nanos) {}
 
   /**
    * Publica uma conclusão já autorizada; o {@code ready} só depois de conferir o PDF definitivo.

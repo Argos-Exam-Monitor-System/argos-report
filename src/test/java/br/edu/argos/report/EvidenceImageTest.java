@@ -3,12 +3,15 @@ package br.edu.argos.report;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.awt.Color;
+import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 import javax.imageio.ImageIO;
+import net.sf.jasperreports.engine.DefaultJasperReportsContext;
+import net.sf.jasperreports.renderers.DimensionRenderable;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
 import org.apache.pdfbox.rendering.PDFRenderer;
@@ -22,6 +25,20 @@ class EvidenceImageTest {
     var portrait = EvidenceImages.fit(new BufferedImage(1440, 2560, BufferedImage.TYPE_INT_RGB));
     assertEquals(1073, portrait.getWidth());
     assertEquals(1908, portrait.getHeight());
+  }
+
+  @Test
+  void limitsPrintedCapturesByWidthAndHeight() throws Exception {
+    var context = DefaultJasperReportsContext.getInstance();
+    var landscape =
+        (DimensionRenderable)
+            ReportFormatting.capture(new BufferedImage(640, 240, BufferedImage.TYPE_INT_RGB));
+    var portrait =
+        (DimensionRenderable)
+            ReportFormatting.capture(new BufferedImage(320, 640, BufferedImage.TYPE_INT_RGB));
+
+    assertEquals(new Dimension(448, 168), landscape.getDimension(context));
+    assertEquals(new Dimension(96, 192), portrait.getDimension(context));
   }
 
   @Test

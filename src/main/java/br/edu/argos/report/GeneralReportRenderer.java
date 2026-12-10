@@ -1,5 +1,7 @@
 package br.edu.argos.report;
 
+import static br.edu.argos.report.ReportFormatting.plural;
+import static br.edu.argos.report.ReportFormatting.row;
 import static br.edu.argos.report.ReportFormatting.time;
 
 import br.edu.argos.report.model.SessionReportData;
@@ -39,47 +41,36 @@ public final class GeneralReportRenderer {
       }
       alerts.computeIfAbsent(alert.participationId(), ignored -> new ArrayList<>()).add(alert);
     }
+    var session = data.session();
+    var day = ReportFormatting.sessionDay(session);
     List<Map<String, ?>> rows = new ArrayList<>();
     if (participants.isEmpty()) {
-      rows.add(
-          Map.of(
-              "section",
-              "participants",
-              "kind",
-              "empty",
-              "text",
-              "Nenhum participante registrado"));
+      var empty = row("participants", "empty");
+      empty.put("text", "Nenhum participante registrado");
+      empty.put("bookmark1", "Participantes");
+      rows.add(empty);
     }
     for (var participant : participants.values()) {
-      int count = alerts.getOrDefault(participant.participationId(), List.of()).size();
-      rows.add(
-          Map.of(
-              "section",
-              "participants",
-              "kind",
-              "participant",
-              "name",
-              participant.name(),
-              "registration",
-              participant.registration(),
-              "joined",
-              time(participant.joinedAt()),
-              "left",
-              time(participant.leftAt()),
-              "count",
-              count == 0 ? "0" : Integer.toString(count)));
+      var row = row("participants", "participant");
+      row.put("name", participant.name());
+      row.put("registration", participant.registration());
+      row.put("joined", time(participant.joinedAt(), day));
+      row.put("left", time(participant.leftAt(), day));
+      row.put("alertCount", alerts.getOrDefault(participant.participationId(), List.of()).size());
+      if (rows.isEmpty()) {
+        row.put("bookmark1", "Participantes");
+      }
+      rows.add(row);
     }
     if (data.alerts().isEmpty()) {
-      rows.add(
-          Map.of(
-              "section",
-              "alerts",
-              "kind",
-              "empty",
-              "text",
-              "Nenhum alerta registrado nesta sessão"));
+      var empty = row("alerts", "empty");
+      empty.put("text", "Nenhum alerta registrado nesta sessão");
+      empty.put("bookmark1", "Alertas");
+      rows.add(empty);
     }
+    var references = new ArrayList<Map<String, ?>>();
     int captures = 0;
+    int reference = 0;
     for (var participant : participants.values()) {
       var group = alerts.get(participant.participationId());
       if (group == null) {
@@ -96,35 +87,92 @@ public final class GeneralReportRenderer {
           }
           captures++;
         }
-        var row = new HashMap<String, Object>();
-        row.put("section", "alerts");
-        row.put("kind", "alert");
+        reference++;
+        var row = row("alerts", "alert");
         row.put("group", participant.participationId().toString());
-        row.put("participant", participant.name() + " · Matrícula " + participant.registration());
+        row.put("groupTitle", participant.name());
         row.put(
-            "name",
-            ReportFormatting.eventLabel(alert.type()) + " · " + time(alert.occurredAt()) + " UTC");
-        row.put("text", ReportFormatting.alertDetails(alert.blacklistItem(), alert.reviewedAt()));
+            "groupNote",
+            "Matrícula "
+                + participant.registration()
+                + "  ·  "
+                + group.size()
+                + " "
+                + plural(group.size(), "alerta", "alertas"));
+        row.put("time", time(alert.occurredAt(), day));
+        row.put("label", ReportFormatting.eventLabel(alert.type()));
+        row.put(
+            "detail",
+            ReportFormatting.lines(
+                ReportFormatting.item(alert.blacklistItem()),
+                ReportFormatting.reviewed(alert.reviewedAt(), day)));
+        row.put("note", ReportFormatting.captureNote(evidence, alert.origin()));
         row.put("image", ReportFormatting.capture(image));
-        row.put("evidence", ReportFormatting.captureLabel(evidence));
-        row.put(
-            "audit",
-            "Evento: "
-                + alert.eventId()
-                + " · "
-                + alert.type()
-                + "\nParticipação: "
-                + alert.participationId()
-                + (evidence == null ? "" : " · Captura: " + evidence.evidenceId()));
+        row.put("ref", "#" + reference);
+        row.put("refAnchor", "ref-" + reference);
+        if (reference == 1) {
+          row.put("bookmark1", "Alertas");
+        }
+        if (alert == group.getFirst()) {
+          row.put("bookmark2", participant.name());
+        }
         rows.add(row);
+
+        var audit = row("refs-alerts", "refAlert");
+        audit.put("ref", "#" + reference);
+        audit.put("refAnchor", "ref-" + reference);
+        audit.put("registration", participant.registration());
+        audit.put("time", time(alert.occurredAt(), day));
+        audit.put("type", alert.type());
+        audit.put(
+            "ids",
+            ReportFormatting.ids(
+                "Evento",
+                alert.eventId(),
+                "Captura",
+                evidence == null ? null : evidence.evidenceId()));
+        references.add(audit);
       }
     }
-    String summary =
-        ReportFormatting.quantity(participants.size(), "participante", "participantes")
-            + "   ·   "
-            + ReportFormatting.quantity(data.alerts().size(), "alerta", "alertas")
-            + "   ·   "
-            + ReportFormatting.quantity(captures, "captura disponível", "capturas disponíveis");
-    return ReportFormatting.pdf("general-report", data.session(), summary, null, rows);
+
+    var sessionId = row("refs-ids", "kv");
+    sessionId.put("key", "Sessão");
+    sessionId.put("value", session.id().toString());
+    sessionId.put("bookmark1", "Referências técnicas");
+    rows.add(sessionId);
+    for (var participant : participants.values()) {
+      var audit = row("refs-participations", "refParticipation");
+      audit.put("name", participant.name());
+      audit.put("registration", participant.registration());
+      audit.put("ids", participant.participationId().toString());
+      rows.add(audit);
+    }
+    rows.addAll(references);
+
+    long flagged = participants.keySet().stream().filter(alerts::containsKey).count();
+    var header =
+        new ReportFormatting.Header(
+            "RELATÓRIO GERAL DA SESSÃO",
+            session.title(),
+            null,
+            session.title() + "  ·  Relatório geral da sessão",
+            List.of("TURMA", "PROFESSOR", "DATA", "HORÁRIO (UTC)", "ENCERRAMENTO"),
+            List.of(
+                ReportFormatting.optional(session.classGroup()),
+                ReportFormatting.optional(session.teacher().name()),
+                ReportFormatting.day(day),
+                ReportFormatting.range(session.startedAt(), session.endedAt(), day),
+                ReportFormatting.closureLabel(session)),
+            List.of(
+                Integer.toString(participants.size()),
+                Long.toString(flagged),
+                Integer.toString(data.alerts().size()),
+                Integer.toString(captures)),
+            List.of(
+                plural(participants.size(), "participante", "participantes"),
+                plural(flagged, "participante com alerta", "participantes com alerta"),
+                plural(data.alerts().size(), "alerta", "alertas"),
+                plural(captures, "captura disponível", "capturas disponíveis")));
+    return ReportFormatting.pdf("general-report", header, rows);
   }
 }

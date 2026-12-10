@@ -1,12 +1,30 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <jasperTemplate>
-  <style name="base" default="true" fontName="Outfit" fontSize="10.0" forecolor="#3A2716"/>
-  <style name="title" style="base" fontSize="26.0" bold="true"/>
-  <style name="section" style="base" fontSize="14.0" bold="true"/>
-  <style name="heading" style="base" fontSize="11.0" bold="true"/>
-  <style name="table" style="base" fontSize="9.5"/>
-  <style name="tableHeader" style="table" bold="true"/>
-  <style name="caption" style="base" fontSize="9.0" forecolor="#6E5438"/>
-  <style name="audit" style="caption" fontSize="7.5"/>
-  <style name="footer" style="caption" fontSize="8.0"/>
+  <!-- Tinta #3A2716, texto secundário #6E5438, rótulos #8C7356, laranja queimado #C2581C. -->
+  <style name="base" default="true" fontName="Outfit" fontSize="9.0" forecolor="#3A2716"/>
+  <style name="kicker" style="base" fontSize="7.5" bold="true" forecolor="#C2581C"/>
+  <style name="title" style="base" fontSize="20.0" bold="true"/>
+  <style name="subtitle" style="base" fontSize="9.5" forecolor="#6E5438"/>
+  <style name="metaLabel" style="base" fontSize="6.5" bold="true" forecolor="#8C7356"/>
+  <style name="metaValue" style="base" fontSize="9.5"/>
+  <style name="kpiValue" style="base" fontSize="16.0" bold="true"/>
+  <style name="kpiLabel" style="base" fontSize="7.5" forecolor="#6E5438"/>
+  <style name="section" style="base" fontSize="12.5" bold="true"/>
+  <style name="subsection" style="base" fontSize="9.5" bold="true"/>
+  <style name="group" style="base" fontSize="10.5" bold="true"/>
+  <style name="tableHeader" style="base" fontSize="6.5" bold="true" forecolor="#8C7356"/>
+  <style name="table" style="base" fontSize="9.0"/>
+  <style name="tableAlert" style="table" bold="true" forecolor="#C2581C"/>
+  <style name="tableMuted" style="table" forecolor="#A8957C"/>
+  <style name="eventTime" style="base" fontSize="9.0" bold="true" forecolor="#6E5438"/>
+  <style name="eventTitle" style="base" fontSize="10.0" bold="true"/>
+  <style name="eventTitleRegular" style="base" fontSize="9.5"/>
+  <style name="tag" style="base" fontSize="6.5" bold="true" forecolor="#C2581C"/>
+  <style name="detail" style="base" fontSize="8.5"/>
+  <style name="note" style="base" fontSize="8.0" forecolor="#8C7356"/>
+  <style name="ref" style="base" fontSize="7.5" forecolor="#8C7356"/>
+  <style name="caption" style="base" fontSize="8.5" forecolor="#6E5438"/>
+  <style name="refCell" style="base" fontSize="7.0"/>
+  <style name="pageHeader" style="base" fontSize="7.5" forecolor="#8C7356"/>
+  <style name="footer" style="base" fontSize="7.5" forecolor="#8C7356"/>
 </jasperTemplate>
